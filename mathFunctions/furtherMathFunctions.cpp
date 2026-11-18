@@ -40,6 +40,7 @@ double lapseRateRotatedSigmoid(double x, std::vector <double> par)
 {
     if (par.size() < 4) return NODATA;
     double y;
+    // 
     y = par[0] + par[1]*x + par[2]*(1/(1+exp(-par[3]*(x - par[4]))));
     return y;
 }
