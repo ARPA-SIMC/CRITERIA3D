@@ -938,32 +938,53 @@ namespace interpolation
     double modifiedVanGenuchten(double psi, double *parameters, bool isRestricted)
     {
         psi = fabs(psi);
-        double thetaS, thetaR, he;
-        double alpha, n, m;
 
-        thetaS = parameters[0];         // water content at saturation [m3 m-3]
-        thetaR = parameters[1];         // water content residual [m3 m-3]
-        he = parameters[2];             // air entry [kPa]
+        const double thetaS = parameters[0];         // water content at saturation [m3 m-3]
+        const double thetaR = parameters[1];         // water content residual [m3 m-3]
+        const double he = parameters[2];             // air entry [kPa]
 
-        if (psi <= he) return thetaS;
+        if (psi <= he)
+            return thetaS;
 
-        alpha = parameters[3];          // Van Genuchten curve parameter [kPa-1]
-        n = parameters[4];              // Van Genuchten curve parameter [-]
+        const double alpha = parameters[3];          // Van Genuchten curve parameter [kPa-1]
+        const double n = parameters[4];              // Van Genuchten curve parameter [-]
+        double m;
         if (isRestricted) {
-            m = 1 - 1/n;                // Van Genuchten curve parameter (restricted: 1-1/n) [-]
+            m = 1 - 1/n;                            // Van Genuchten curve parameter (restricted: 1-1/n) [-]
         }
         else {
             m = parameters[5];
         }
 
         // reduction factor for modified VG (Ippisch, 2006) [-]
-        double sc = pow(1 + pow(alpha * he, n), -m);
+        const double sc = pow(1 + pow(alpha * he, n), -m);
 
         // degree of saturation [-]
-        double Se = pow(1 + pow(alpha * psi, n), -m) / sc;
+        const double Se = pow(1 + pow(alpha * psi, n), -m) / sc;
 
         // volumetric water content [m3 m-3]
         return Se * (thetaS - thetaR) + thetaR;
+    }
+
+
+    // integral of y^(p-1) * (1-y)^(-1/n) from 0 to Y, for Y < 1
+    // substitution t = y^p removes the singularity in y = 0 (Simpson rule)
+    double mualemIntegral(double Y, double p, double n)
+    {
+        constexpr int N = 64;                       // even number of intervals
+        const double T = std::pow(Y, p);
+        const double h = T / N;
+
+        double sum = 0.;
+        for (int i = 0; i <= N; i++)
+        {
+            const double t = i * h;
+            const double f = std::pow(1. - std::pow(t, 1. / p), -1. / n);
+            const double w = (i == 0 || i == N) ? 1. : ((i % 2 == 1) ? 4. : 2.);
+            sum += w * f;
+        }
+
+        return sum * h / (3. * p);
     }
 
 

@@ -47,7 +47,7 @@
     #define      HUMCOEF    0.125           /*!< humification coefficient (-)  */
     #define      R0SLO      0.04556         /*!< resp per unit old soil carbon at ref conditions (kgDM kgDM-1 d-1) */
     #define      R0SLY      4.228           /*!< resp per unit young soil carbon at ref conditions (kgDM kgDM-1 d-1) */
-    #define      CHLDEFAULT 500             /*!< [g cm-2]  */
+    #define      CHLDEFAULT 500             /*!< [mg cm-2]  */
     #define      RUEGRASS   1.0             /*!< maize: 1.5-2.0, vine: 0.6-1.0  */
 
     #define      SHADEDGRASS true

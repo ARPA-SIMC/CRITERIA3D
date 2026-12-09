@@ -28,13 +28,12 @@
 
 */
 
+#include <algorithm>
+#include <cmath>
 
 #include "commonConstants.h"
 #include "development.h"
 #include "crop.h"
-
-#include <algorithm>
-#include <math.h>
 
 
 namespace leafDevelopment
@@ -65,95 +64,89 @@ namespace leafDevelopment
      */
     double getDDfromLAIGrowth(double lai, double a, double b,double laiMIN,double laiMAX)
     {
-        double degreeDays = (1/b)*(log((laiMAX - lai)/(lai - laiMIN)) - a);
-        return degreeDays;
+        const double laiRange = laiMAX - laiMIN;
+
+        if (std::abs(b) < EPSILON || laiRange <= EPSILON)
+            return NODATA;
+
+        const double clampedLai = std::clamp(lai, laiMIN + EPSILON, laiMAX - EPSILON);
+
+        return (std::log((laiMAX - clampedLai) / (clampedLai - laiMIN)) - a) / b;
     }
 
 
     // Antonio - new LAI algorithm
-    double getLai_newMethod(double fractionTranspirableSoilWater, double previousLai, double a, double b,double laiMIN,double laiMAX,double growthDD,double emergenceDD,double currentDD,double thermalUnits,bool *isSenescence,double* actualLaiMax)
+    double getLai_newMethod(double fractionTranspirableSoilWater, double previousLai, double a, double b,
+                            double laiMIN, double laiMAX, double growthDD, double emergenceDD,
+                            double currentDD, double thermalUnits, bool &isSenescence, double &actualLaiMax)
     {
-        if (currentDD <= emergenceDD) return laiMIN;
+        if (currentDD <= emergenceDD)
+            return laiMIN;
 
         double newLai;
-        if (!(*isSenescence))
+        if (! isSenescence)
         {
-            if (previousLai < laiMIN + 0.3) // to evaluate 0.3 - no stress in early growth
+            if (previousLai < (laiMIN + 0.3)) // to evaluate 0.3 - no stress in early growth
             {
                 newLai = getTheoreticalLAIGrowth(currentDD - emergenceDD,a,b,laiMIN,laiMAX);
-                *actualLaiMax = newLai;
             }
             else
             {
-                double incrementalRatio,DD;
-                DD = getDDfromLAIGrowth(previousLai,a,b,laiMIN,laiMAX); // DD is ficticious
-                incrementalRatio = (getTheoreticalLAIGrowth(DD+5,a,b,laiMIN,laiMAX)-getTheoreticalLAIGrowth(DD-5,a,b,laiMIN,laiMAX))/(10.);
+                const double DD = getDDfromLAIGrowth(previousLai,a,b,laiMIN,laiMAX); // DD is ficticious
+                double incrementalRatio = (getTheoreticalLAIGrowth(DD+5,a,b,laiMIN,laiMAX)
+                                           - getTheoreticalLAIGrowth(DD-5,a,b,laiMIN,laiMAX))/(10.);
                 incrementalRatio *= getLaiStressCoefficient(fractionTranspirableSoilWater);
+
                 if (currentDD < growthDD)
-                newLai = std::min(previousLai + thermalUnits*incrementalRatio,laiMAX);
+                {
+                    newLai = std::min(previousLai + thermalUnits*incrementalRatio,laiMAX);
+                }
                 else
                 {
-                    *isSenescence = true;
+                    isSenescence = true;
                     newLai = std::min(previousLai + (thermalUnits-currentDD+growthDD)*incrementalRatio,laiMAX);
                 }
-                *actualLaiMax = newLai;
             }
+            actualLaiMax = newLai;
         }
         else // senescence of LAI to be done
         {
-            newLai = *actualLaiMax;
+            newLai = actualLaiMax;
         }
+
         return newLai;
     }
 
 
     double getLaiStressCoefficient(double avgFractionTranspirableSoilWater)
     {
-        double stress;
-        stress = 1.0/(1.0 + 25.9*exp(-17.3 * avgFractionTranspirableSoilWater)); // from Bindi et al. 1995
+        const double stress = 1.0/(1.0 + 25.9*exp(-17.3 * avgFractionTranspirableSoilWater)); // from Bindi et al. 1995
         return stress;
     }
 
 
     double getLAISenescence(double LaiMin, double LAIStartSenescence, int daysFromStartSenescence)
     {
-        double a, b;
-        int LENGTH_SENESCENCE = 30;
+        constexpr int LENGTH_SENESCENCE = 30;
 
         if (daysFromStartSenescence > LENGTH_SENESCENCE)
             return LaiMin;
 
-        a = log(std::max(LAIStartSenescence, 0.1));
-        b = (log(std::max(LaiMin, 0.01)) - a) / LENGTH_SENESCENCE;
+        const double a = log(std::max(LAIStartSenescence, 0.1));
+        const double b = (log(std::max(LaiMin, 0.01)) - a) / LENGTH_SENESCENCE;
 
         return exp(a + b * daysFromStartSenescence);
     }
 
 
-    // degreeDays [°C] after emergence
-    double getLAICriteria(const Crit3DCrop* crop, double degreeDays)
+    /*!
+    * \brief getLAICriteria
+    * \param degreeDays [°C] after emergence
+    * \return Leaf Area Index [m2 m-2]
+    */
+    double getLAICriteria(const Crit3DCrop &crop, double degreeDays)
     {
-        if (degreeDays <= crop->degreeDaysIncrease)
-        {
-            // LAI increasing curve
-            const double exponent = crop->LAIcurve_a + crop->LAIcurve_b * degreeDays;
-
-            return crop->LAImin + (crop->LAImax - crop->LAImin) / (1.0 + exp(exponent));
-        }
-        else
-        {
-            // LAI decreasing curve
-            constexpr double n4 = 4.0;
-            const double c4 = (crop->type == TREE) ? 15.0 : 9.0;
-
-            // real maximum LAI
-            const double maxExponent = crop->LAIcurve_a + crop->LAIcurve_b * crop->degreeDaysIncrease;
-            const double maxLai = crop->LAImin + (crop->LAImax - crop->LAImin) / (1.0 + exp(maxExponent));
-
-            const double ddSenescence = (degreeDays - crop->degreeDaysIncrease) / std::max(crop->degreeDaysDecrease, 1.0);
-
-            return crop->LAImin + (maxLai - crop->LAImin) / (1.0 + pow(10.0 * ddSenescence / c4, n4));
-        }
+        return crop.computeLAI(degreeDays);
     }
 }
 

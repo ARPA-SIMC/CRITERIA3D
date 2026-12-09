@@ -3,6 +3,7 @@
 #include "commonConstants.h"
 #include "basicMath.h"
 #include "utilities.h"
+#include "furtherMathFunctions.h"
 
 #include <math.h>
 
@@ -177,7 +178,8 @@ bool loadVanGenuchtenParameters(const QSqlDatabase &dbSoil,
         texture.vanGenuchten.he = he;
 
         // (fixed) m = 1 - 1/n
-        texture.vanGenuchten.m = 1.0 - 1.0 / n;
+        const double m = 1. - 1. / n;
+        texture.vanGenuchten.m = m;
 
         // correction factor for air entry pressure
         texture.vanGenuchten.sc = std::pow(1.0 + std::pow(alpha * he, n), -texture.vanGenuchten.m);
@@ -190,6 +192,10 @@ bool loadVanGenuchtenParameters(const QSqlDatabase &dbSoil,
 
         texture.waterConductivity.kSat = query.value(7).toDouble();
         texture.waterConductivity.l = query.value(8).toDouble();
+
+        const double p = m + 1. / n;
+        texture.waterConductivity.denominator_closed = 1.0 - std::pow(1.0 - std::pow(texture.vanGenuchten.sc, 1.0 / m), m);
+        texture.waterConductivity.denominator_free = interpolation::mualemIntegral(std::pow(texture.vanGenuchten.sc, 1. / m), p, n);
     }
     while (query.next());
 

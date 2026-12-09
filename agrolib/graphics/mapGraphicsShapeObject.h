@@ -88,10 +88,13 @@
         void clear();
 
         bool initializeUTM(Crit3DShapeHandler* shapePtr);
-        void setNumericValues(std::string fieldName);
-        void setCategories(std::string fieldName);
 
-        int getSelected() { return _selectedShape; }
+        void setNumericValues(const std::string& fieldName);
+        void setCategories(const std::string& fieldName);
+
+        int getNrShapes() const { return _nrShapes; }
+        int getSelected() const { return _selectedShape; }
+
         void setSelected(int index) { _selectedShape = index; }
         void setSelectedRed(bool value) { _isSelectedRed = value; }
         bool isSelectedRed() { return _isSelectedRed; }

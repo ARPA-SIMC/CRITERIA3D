@@ -2871,7 +2871,7 @@ bool Crit3DMeteoGridDbHandler::saveCellGridDailyData(QString &errorStr, const QS
                 int varCode = getDailyVarCode(meteoVar);
                 for (QDate date = firstDate; date <= lastDate; date = date.addDays(1))
                 {
-                    float value = meteoGrid()->meteoPoint(row, col).getMeteoPointValueD(getCrit3DDate(date), meteoVar, meteoSettings);
+                    float value = meteoGrid()->getMeteoPoint(row, col).getMeteoPointValueD(getCrit3DDate(date), meteoVar, meteoSettings);
                     QString valueS = QString("'%1'").arg(double(value));
                     if (isEqual(value, NODATA)) valueS = "NULL";
 
@@ -2919,7 +2919,7 @@ bool Crit3DMeteoGridDbHandler::deleteAndWriteCellGridDailyData(QString &errorStr
             int varCode = getDailyVarCode(meteoVar);
             for (QDate date = firstDate; date <= lastDate; date = date.addDays(1))
             {
-                float value = meteoGrid()->meteoPoint(row, col).getMeteoPointValueD(getCrit3DDate(date), meteoVar, meteoSettings);
+                float value = meteoGrid()->getMeteoPoint(row, col).getMeteoPointValueD(getCrit3DDate(date), meteoVar, meteoSettings);
                 QString valueS = QString("'%1'").arg(double(value));
                 if (isEqual(value, NODATA)) valueS = "NULL";
 
@@ -2962,7 +2962,7 @@ bool Crit3DMeteoGridDbHandler::saveCellGridDailyDataEnsemble(QString &errorStr, 
             {
                 for (QDate date = firstDate; date <= lastDate; date = date.addDays(1))
                 {
-                    float value = meteoGrid()->meteoPoint(row, col).getMeteoPointValueD(getCrit3DDate(date), meteoVar, meteoSettings);
+                    float value = meteoGrid()->getMeteoPoint(row, col).getMeteoPointValueD(getCrit3DDate(date), meteoVar, meteoSettings);
                     QString valueS = QString("'%1'").arg(value);
                     if (isEqual(value, NODATA)) valueS = "NULL";
 
@@ -3415,7 +3415,7 @@ bool Crit3DMeteoGridDbHandler::saveCellGridDailyDataFF(QString &errorStr, const 
             statement += QString(" ('%1',").arg(date.toString("yyyy-MM-dd"));
             for (unsigned int j = 0; j < _tableDaily.varcode.size(); j++)
             {
-                float value = meteoGrid()->meteoPoint(row,col).getMeteoPointValueD(getCrit3DDate(date), getDailyVarEnum(_tableDaily.varcode[j].varCode), meteoSettings);
+                float value = meteoGrid()->getMeteoPoint(row,col).getMeteoPointValueD(getCrit3DDate(date), getDailyVarEnum(_tableDaily.varcode[j].varCode), meteoSettings);
 
                 QString valueS = QString("'%1'").arg(value);
                 if (value == NODATA)
@@ -3519,7 +3519,8 @@ bool Crit3DMeteoGridDbHandler::saveCellCurrentGridDaily(QString &errorStr, const
         if (value == NODATA)
             valueStr = "NULL";
 
-        statement = QString("REPLACE INTO `%1` VALUES ('%2','%3',%4)").arg(tableD).arg(myDate.toString("yyyy-MM-dd")).arg(varCode).arg(valueStr);
+        statement = QString("REPLACE INTO `%1` VALUES ('%2','%3',%4)")
+                        .arg(tableD, myDate.toString("yyyy-MM-dd")).arg(varCode).arg(valueStr);
 
         if(! qry.exec(statement))
         {
@@ -3611,7 +3612,7 @@ bool Crit3DMeteoGridDbHandler::saveCellGridMonthlyData(QString &errorStr, const 
             {
                 for (QDate date = firstDate; date<=lastDate; date = date.addMonths(1))
                 {
-                    float value = meteoGrid()->meteoPoint(row, col).getMeteoPointValueM(getCrit3DDate(date), meteoVar);
+                    float value = meteoGrid()->getMeteoPoint(row, col).getMeteoPointValueM(getCrit3DDate(date), meteoVar);
                     QString valueStr = QString("'%1'").arg(value);
 
                     if (isEqual(value, NODATA))
@@ -3758,7 +3759,7 @@ bool Crit3DMeteoGridDbHandler::saveCellGridHourlyData(QString &errorStr, QString
             {
                 for (QDateTime myTime = firstTime; myTime <= lastTime; myTime = myTime.addSecs(3600))
                 {
-                    float value = meteoGrid()->meteoPoint(row,col).getMeteoPointValueH(getCrit3DDate(myTime.date()), myTime.time().hour(), myTime.time().minute(), meteoVar);
+                    float value = meteoGrid()->getMeteoPoint(row,col).getMeteoPointValueH(getCrit3DDate(myTime.date()), myTime.time().hour(), myTime.time().minute(), meteoVar);
                     QString valueS = QString("'%1'").arg(value);
                     if (isEqual(value, NODATA)) valueS = "NULL";
 
@@ -3807,7 +3808,7 @@ bool Crit3DMeteoGridDbHandler::saveCellGridHourlyDataEnsemble(QString &errorStr,
             {
                 for (QDateTime myTime = firstTime; myTime <= lastTime; myTime = myTime.addSecs(3600))
                 {
-                    float value = meteoGrid()->meteoPoint(row,col).getMeteoPointValueH(getCrit3DDate(myTime.date()), myTime.time().hour(), myTime.time().minute(), meteoVar);
+                    float value = meteoGrid()->getMeteoPoint(row,col).getMeteoPointValueH(getCrit3DDate(myTime.date()), myTime.time().hour(), myTime.time().minute(), meteoVar);
                     QString valueStr = QString("'%1'").arg(value);
 
                     if (isEqual(value, NODATA))
@@ -3862,7 +3863,7 @@ bool Crit3DMeteoGridDbHandler::saveCellGridHourlyDataFF(QString &errorStr, QStri
             statement += QString(" ('%1',").arg(myTime.toString("yyyy-MM-dd hh:mm"));
             for (unsigned int j = 0; j < _tableHourly.varcode.size(); j++)
             {
-                float value = meteoGrid()->meteoPoint(row,col).getMeteoPointValueH(getCrit3DDate(myTime.date()),
+                float value = meteoGrid()->getMeteoPoint(row,col).getMeteoPointValueH(getCrit3DDate(myTime.date()),
                                             myTime.time().hour(), myTime.time().minute(),
                                             getHourlyVarEnum(_tableHourly.varcode[j].varCode));
                 QString valueS = QString("'%1'").arg(double(value));

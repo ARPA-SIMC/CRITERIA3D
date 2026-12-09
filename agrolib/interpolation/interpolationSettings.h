@@ -179,7 +179,12 @@
         int getMeteoPointsNr() const
         { return int(meteoPoints.size()); }
 
-        void setMeteoPoints (std::vector<int> myMeteoPoints) { meteoPoints = myMeteoPoints; }
+        void setMeteoPoints (std::vector<int> myMeteoPoints)
+        {
+            meteoPoints.clear();
+            meteoPoints = myMeteoPoints;
+        }
+
         std::vector<int> getMeteoPoints() const { return meteoPoints; }
 
         int getMeteoPointsContainedNr() const

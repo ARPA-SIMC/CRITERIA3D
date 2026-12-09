@@ -140,9 +140,9 @@ namespace gis
     bool Crit3DGeoPoint::isInsideGrid(const Crit3DLatLonHeader& latLonHeader) const
     {
         return (longitude >= latLonHeader.llCorner.longitude
-                && longitude <= latLonHeader.llCorner.longitude + (latLonHeader.nrCols * latLonHeader.dx)
+                && longitude < latLonHeader.llCorner.longitude + (latLonHeader.nrCols * latLonHeader.dx)
                 && latitude >= latLonHeader.llCorner.latitude
-                && latitude <= latLonHeader.llCorner.latitude + (latLonHeader.nrRows * latLonHeader.dy));
+                && latitude < latLonHeader.llCorner.latitude + (latLonHeader.nrRows * latLonHeader.dy));
     }
 
     Crit3DPoint::Crit3DPoint()

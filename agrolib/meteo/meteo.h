@@ -1,17 +1,9 @@
 #ifndef METEO_H
 #define METEO_H
 
-    #ifndef CRIT3DDATE_H
-        #include "crit3dDate.h"
-    #endif
-
-    #ifndef STATISTICS_H
-        #include "statistics.h"
-    #endif
-
-    #ifndef _MAP_
-        #include <map>
-    #endif
+    #include "crit3dDate.h"
+    #include "statistics.h"
+    #include <map>
 
     // Magnus-Tetens equation
     // [-]
@@ -307,8 +299,9 @@
         { {dailyGlobalRadiation,monthlyGlobalRadiation}, "MJ m-2"} ,
         { {globalIrradiance,netIrradiance,directIrradiance,diffuseIrradiance,reflectedIrradiance}, "W m-2"} ,
         { {dailyBIC,monthlyBIC}, "mm"} ,
-        { {dailyWindScalarIntensityAvg,dailyWindVectorIntensityAvg,dailyWindScalarIntensityMax, windScalarIntensity}, "m s-1"} ,
-        { {dailyWindVectorDirectionPrevailing, dailyWindVectorIntensityMax, windVectorDirection}, "deg"} ,
+        { {dailyWindScalarIntensityAvg, dailyWindVectorIntensityAvg, dailyWindScalarIntensityMax,
+          windScalarIntensity, dailyWindVectorIntensityMax}, "m s-1"} ,
+        { {dailyWindVectorDirectionPrevailing, windVectorDirection}, "deg"} ,
         { {windVectorIntensity, windVectorX, windVectorY}, "m s-1"} ,
         { {dailyLeafWetness,leafWetness}, "h"} ,
         { {dailyHeatingDegreeDays,dailyCoolingDegreeDays}, "D"} ,

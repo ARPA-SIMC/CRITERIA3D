@@ -1,9 +1,8 @@
 #ifndef METEOGRID_H
 #define METEOGRID_H
 
-    #ifndef METEOPOINT_H
-        #include "meteoPoint.h"
-    #endif
+    #include "meteoPoint.h"
+    #include "gis.h"
 
     #define GRID_MIN_COVERAGE 0
 
@@ -12,93 +11,161 @@
         public:
             Crit3DMeteoGridStructure();
 
-            std::string name() const;
-            void setName(const std::string &name);
+            const gis::Crit3DLatLonHeader& header() const
+            { return _header; }
 
-            gis::Crit3DLatLonHeader header() const;
-            void setHeader(const gis::Crit3DLatLonHeader &header);
+            void setHeader(const gis::Crit3DLatLonHeader &header)
+            { _header = header; }
 
-            int dataType() const;
-            void setDataType(int dataType);
+            const std::string& name() const
+            { return _name; }
 
-            bool isRegular() const;
-            void setIsRegular(bool isRegular);
+            void setName(const std::string &name)
+            { _name = name; }
 
-            bool isTIN() const;
-            void setIsTIN(bool isTIN);
+            int dataType() const
+            { return _dataType; }
 
-            bool isUTM() const;
-            void setIsUTM(bool isUTM);
+            void setDataType(int dataType)
+            { _dataType = dataType; }
 
-            bool isLoaded() const;
-            void setIsLoaded(bool isLoaded);
+            bool isRegular() const
+            { return _isRegular; }
 
-            bool isFixedFields() const;
-            void setIsFixedFields(bool isFixedFields);
+            void setIsRegular(bool isRegular)
+            { _isRegular = isRegular; }
 
-            bool isHourlyDataAvailable() const;
-            void setIsHourlyDataAvailable(bool isHourlyDataAvailable);
+            bool isTIN() const
+            { return _isTIN; }
 
-            bool isDailyDataAvailable() const;
-            void setIsDailyDataAvailable(bool isDailyDataAvailable);
+            void setIsTIN(bool isTIN)
+            { _isTIN = isTIN; }
 
-            bool isEnsemble() const;
-            void setIsEnsemble(bool isEnsemble);
+            bool isUTM() const
+            { return _isUTM; }
 
-            int nrMembers() const;
-            void setNrMembers(int nrMembers);
+            void setIsUTM(bool isUTM)
+            { _isUTM = isUTM; }
 
-            int nrRow() const;
-            int nrCol() const;
+            bool isLoaded() const
+            { return _isLoaded; }
+
+            void setIsLoaded(bool isLoaded)
+            { _isLoaded = isLoaded; }
+
+            bool isFixedFields() const
+            { return _isFixedFields; }
+
+            void setIsFixedFields(bool isFixedFields)
+            { _isFixedFields = isFixedFields; }
+
+            bool isEnsemble() const
+            { return _isEnsemble; }
+
+            void setIsEnsemble(bool isEnsemble)
+            { _isEnsemble = isEnsemble; }
+
+            int nrMembers() const
+            { return _nrMembers; }
+
+            int nrRow() const
+            { return _header.nrRows; }
+
+            int nrCol() const
+            { return _header.nrCols; }
+
+            void setNrMembers(int nrMembers)
+            { _nrMembers = nrMembers; }
 
     private:
             std::string _name;
             gis::Crit3DLatLonHeader _header;
 
-            int _dataType;
+            int _dataType = 0;
 
-            bool _isRegular;
-            bool _isTIN;
-            bool _isUTM;
-            bool _isLoaded;
-            bool _isEnsemble;
-            int  _nrMembers;
-
-            bool _isFixedFields;
-            bool _isHourlyDataAvailable;
-            bool _isDailyDataAvailable;
-
+            bool _isRegular = false;
+            bool _isTIN = false;
+            bool _isUTM = false;
+            bool _isLoaded = false;
+            bool _isEnsemble = false;
+            int  _nrMembers = 0;
+            bool _isFixedFields = false;
     };
 
 
     class Crit3DMeteoGrid
     {
-
         public:
             gis::Crit3DRasterGrid dataMeteoGrid;
 
             Crit3DMeteoGrid();
             ~Crit3DMeteoGrid();
 
-            const Crit3DMeteoGridStructure &gridStructure() const;
-            void setGridStructure(const Crit3DMeteoGridStructure &gridStructure);
+            Crit3DMeteoGrid(const Crit3DMeteoGrid&) = delete;
+            Crit3DMeteoGrid& operator = (const Crit3DMeteoGrid&) = delete;
 
-            std::vector<std::vector<Crit3DMeteoPoint *>> meteoPoints() const;
+            const Crit3DMeteoGridStructure& gridStructure() const
+            { return _gridStructure; }
+
+            void setGridStructure(const Crit3DMeteoGridStructure &gridStructure)
+            { _gridStructure = gridStructure; }
+
+            bool isHourlyDataAvailable() const
+            { return _isHourlyDataAvailable; }
+
+            void setIsHourlyDataAvailable(bool value)
+            { _isHourlyDataAvailable = value; }
+
+            bool isDailyDataAvailable() const
+            { return _isDailyDataAvailable; }
+
+            void setIsDailyDataAvailable(bool value)
+            { _isDailyDataAvailable = value; }
+
+            bool isMonthlyDataAvailable() const
+            { return _isMonthlyDataAvailable; }
+
+            void setIsMonthlyDataAvailable(bool value)
+            { _isMonthlyDataAvailable = value; }
+
+            bool getIsElabValue() const
+            { return _isElabValue; }
+
+            void setIsElabValue(bool isElabValue)
+            { _isElabValue = isElabValue; }
+
+            bool isAggregationDefined() const
+            { return _isAggregationDefined; }
+
+            void setIsAggregationDefined(bool isAggregationDefined)
+            { _isAggregationDefined = isAggregationDefined; }
+
+            Crit3DDate firstDate() const
+            { return _firstDate; }
+
+            void setFirstDate(const Crit3DDate &firstDate)
+            { _firstDate = firstDate; }
+
+            Crit3DDate lastDate() const
+            { return _lastDate; }
+
+            void setLastDate(const Crit3DDate &lastDate)
+            { _lastDate = lastDate; }
+
+            gis::Crit3DGisSettings getGisSettings() const
+            { return _gisSettings; }
+
+            void setGisSettings(const gis::Crit3DGisSettings &gisSettings)
+            { _gisSettings = gisSettings; }
+
+            void setActive(unsigned int row, unsigned int col, bool isActive)
+            { _meteoPoints[row][col]->active = isActive; }
+
+            const std::vector<std::vector<Crit3DMeteoPoint *> > &meteoPoints() const;
             void setMeteoPoints(const std::vector<std::vector<Crit3DMeteoPoint *> > &meteoPoints);
 
-            Crit3DMeteoPoint& meteoPoint(unsigned row, unsigned col) const;
-            Crit3DMeteoPoint* meteoPointPointer(unsigned row, unsigned col) const;
-
-            void setActive(unsigned int row, unsigned int col, bool active);
-
-            bool isAggregationDefined() const;
-            void setIsAggregationDefined(bool isAggregationDefined);
-
-            Crit3DDate firstDate() const;
-            void setFirstDate(const Crit3DDate &firstDate);
-
-            Crit3DDate lastDate() const;
-            void setLastDate(const Crit3DDate &lastDate);
+            Crit3DMeteoPoint &getMeteoPoint(unsigned row, unsigned col) const;
+            Crit3DMeteoPoint *meteoPointPointer(unsigned row, unsigned col) const;
 
             bool createRasterGrid();
             void fillMeteoRaster();
@@ -107,9 +174,6 @@
             void fillMeteoRasterAnomalyValue();
             void fillMeteoRasterAnomalyPercValue();
             void fillMeteoRasterClimateValue();
-
-            gis::Crit3DGisSettings getGisSettings() const;
-            void setGisSettings(const gis::Crit3DGisSettings &gisSettings);
 
             void initMeteoPoints(int nRow, int nCol);
 
@@ -132,7 +196,7 @@
             bool findFirstActiveMeteoPoint(std::string* id, int* row, int* col);
             bool isActiveMeteoPointFromId(const std::string &id);
 
-            void initializeData(Crit3DDate dateIni, Crit3DDate dateFin, bool isHourly, bool isDaily, bool isMonthly);
+            bool initializeData(Crit3DDate dateIni, Crit3DDate dateFin, bool isHourly, bool isDaily, bool isMonthly);
             void emptyGridData(Crit3DDate dateIni, Crit3DDate dateFin);
             void findGridAggregationPoints(gis::Crit3DRasterGrid* myDEM);
             void assignCellAggregationPoints(unsigned row, unsigned col, gis::Crit3DRasterGrid* myDEM, bool excludeNoData);
@@ -141,6 +205,8 @@
                                            int  hour, int minute, gis::Crit3DRasterGrid* myDEM,
                                            gis::Crit3DRasterGrid *myRaster, aggregationMethod aggrMethod);
 
+            bool updateCurrentValue(meteoVariable myVar, const Crit3DDate &myDate, int myHour, int myMinute);
+
             double spatialAggregateMeteoGridPoint(const Crit3DMeteoPoint& myPoint, aggregationMethod aggrMethod);
 
             void assignGridProxyValues(gis::Crit3DRasterGrid* myRaster);
@@ -148,9 +214,6 @@
 
             void assignGridGlocalWeightValues(gis::Crit3DRasterGrid* myRaster, int areaIndex);
             double computeAggrCellGlocalWeightValue(unsigned row, unsigned col, gis::Crit3DRasterGrid* myRaster, bool excludeNoData);
-
-            bool getIsElabValue() const;
-            void setIsElabValue(bool isElabValue);
 
             void saveRowColfromZone(gis::Crit3DRasterGrid* zoneGrid, std::vector<std::vector<int> > &meteoGridRow, std::vector<std::vector<int> > &meteoGridCol);
 
@@ -161,7 +224,6 @@
             void computeDailyDerivedVar(Crit3DDate date, meteoVariable myVar, Crit3DMeteoSettings &meteoSettings);
 
     private:
-
             Crit3DMeteoGridStructure _gridStructure;
             std::vector<std::vector<Crit3DMeteoPoint*> > _meteoPoints;
             gis::Crit3DGisSettings _gisSettings;
@@ -170,6 +232,12 @@
             Crit3DDate _firstDate;
             Crit3DDate _lastDate;
             bool _isElabValue;
+
+            bool _isHourlyDataAvailable = false;
+            bool _isDailyDataAvailable = false;
+            bool _isMonthlyDataAvailable = false;
+
+            void deleteMeteoPoints();
     };
 
 

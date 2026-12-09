@@ -444,10 +444,457 @@ float findHeightIntervalAvgValue(bool useLapseRateCode, std::vector <Crit3DInter
 }
 
 
-static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myPoints,
+/*! wrapper of statistics::linearRegression()
+ *  when the fit is undefined linearRegression returns slope and intercept = NODATA with r2 = 0:
+ *  here they are set to 0 and false is returned,
+ *  so that NODATA never ends up in the proxy parameters */
+static bool safeLinearRegression(const std::vector<float> &x, const std::vector<float> &y, float* q, float* m, float* r2)
+{
+    const size_t n = std::min(x.size(), y.size());
+
+    // minimum three data
+    if (n < 3)
+    {
+        *q = 0.f;
+        *m = 0.f;
+        *r2 = 0.f;
+        return false;
+    }
+
+    statistics::linearRegression(x, y, long(n), false, q, m, r2);
+
+    if (isEqual(*m, NODATA) || isEqual(*q, NODATA) || isEqual(*r2, NODATA))
+    {
+        *q = 0.f;
+        *m = 0.f;
+        *r2 = 0.f;
+        return false;
+    }
+
+    return true;
+}
+
+
+static bool regressionOrographyT(std::vector<Crit3DInterpolationDataPoint> &myPoints,
+                                 Crit3DInterpolationSettings &interpolationSettings,
+                                 Crit3DClimateParameters* myClimate,
+                                 const Crit3DTime& myTime, meteoVariable myVar,
+                                 int orogProxyPos, bool climateExists)
+{
+    constexpr float minInversionAltitude = 40.f;        // [m]
+    constexpr float DELTAZ_INI = 80.f;                  // [m]
+    constexpr float MIN_INVERSION_SLOPE = 0.001f;       // [C m-1]
+    constexpr float HIGH_SIGNIFICANCE_R2 = 0.5f;
+    constexpr float MAX_EXP_RATIO = 5.f;
+
+    Crit3DProxy* myProxyOrog = interpolationSettings.getProxy(orogProxyPos);
+    if (myProxyOrog == nullptr)
+        return false;
+
+    const float maxHeightInv = interpolationSettings.getMaxHeightInversion();
+    const float mySignificativeR2 = std::max(interpolationSettings.getMinRegressionR2(), 0.2f);
+    const float mySignificativeR2Inv = std::max(interpolationSettings.getMinRegressionR2(), 0.1f);
+    const bool useLapseRateCode = interpolationSettings.getUseLapseRateCode();
+
+    /*! initialize */
+    myProxyOrog->initializeOrography();
+
+    const float climateLapseRate = (climateExists && myClimate != nullptr)
+                                       ? myClimate->getClimateLapseRate(myVar, myTime)
+                                       : 0.f;
+    myProxyOrog->setRegressionSlope(climateLapseRate);
+
+    const float maxPointsZ = getMaxHeight(myPoints, useLapseRateCode);
+    float heightInf = getMinHeight(myPoints, useLapseRateCode);
+
+    /*! not enough data to define a curve (use climate) */
+    if (isEqual(maxPointsZ, heightInf) || (myPoints.size() < MIN_REGRESSION_POINTS))
+        return true;
+
+    /*! find intervals averages */
+    std::vector<float> myIntervalsHeight;
+    std::vector<float> myIntervalsValues;
+
+    float heightSup = heightInf;
+    float deltaZ = DELTAZ_INI;
+    while (heightSup <= maxPointsZ)
+    {
+        float myAvg = NODATA;
+        while (isEqual(myAvg, NODATA) && heightSup <= maxPointsZ)
+        {
+            heightSup += deltaZ;
+            myAvg = findHeightIntervalAvgValue(useLapseRateCode, myPoints, heightInf, heightSup, maxPointsZ);
+        }
+
+        // no valid data above this height: stop searching
+        if (isEqual(myAvg, NODATA))
+            break;
+
+        myIntervalsHeight.push_back((std::min(heightSup, maxPointsZ) + heightInf) * 0.5f);
+        myIntervalsValues.push_back(myAvg);
+
+        if (maxHeightInv > 0.f)
+            deltaZ = DELTAZ_INI * expf(std::min(heightInf / maxHeightInv, MAX_EXP_RATIO));
+
+        heightInf = heightSup;
+    }
+
+    /*! not enough valid intervals to define a curve (use climate) */
+    if (myIntervalsValues.empty())
+        return true;
+
+    /*! find inversion height */
+    myProxyOrog->setLapseRateT1(myIntervalsValues[0]);
+    myProxyOrog->setLapseRateH1(myIntervalsHeight[0]);
+    for (size_t i = 1; i < myIntervalsValues.size(); i++)
+    {
+        if (myIntervalsHeight[i] <= maxHeightInv
+            && (myIntervalsValues[i] >= myProxyOrog->getLapseRateT1())
+            && (myIntervalsValues[i] > (myIntervalsValues[0] + MIN_INVERSION_SLOPE * (myIntervalsHeight[i] - myIntervalsHeight[0]))))
+        {
+            myProxyOrog->setLapseRateH1(myIntervalsHeight[i]);
+            myProxyOrog->setLapseRateT1(myIntervalsValues[i]);
+            myProxyOrog->setInversionIsSignificative(true);
+        }
+    }
+
+    /*! no inversion: try regression with all data */
+    if (! myProxyOrog->getInversionIsSignificative())
+        return regressionGeneric(myPoints, interpolationSettings, orogProxyPos, false);
+
+    /*! create vectors below and above inversion */
+    std::vector<float> myData1, myData2;
+    std::vector<float> myHeights1, myHeights2;
+    myData1.reserve(myPoints.size());
+    myHeights1.reserve(myPoints.size());
+    myData2.reserve(myPoints.size());
+    myHeights2.reserve(myPoints.size());
+
+    for (size_t i = 0; i < myPoints.size(); i++)
+    {
+        if (myPoints[i].point != nullptr
+            && ! isEqual(myPoints[i].point->z, NODATA)
+            && checkLapseRateCode(myPoints[i].lapseRateCode, useLapseRateCode, true))
+        {
+            const float z = float(myPoints[i].point->z);
+            if (z <= myProxyOrog->getLapseRateH1())
+            {
+                myData1.push_back(myPoints[i].value);
+                myHeights1.push_back(z);
+            }
+            else
+            {
+                myData2.push_back(myPoints[i].value);
+                myHeights2.push_back(z);
+            }
+        }
+    }
+
+    /*! create vectors of height intervals below and above inversion */
+    std::vector<float> myIntervalsHeight1, myIntervalsHeight2;
+    std::vector<float> myIntervalsValues1, myIntervalsValues2;
+    for (size_t i = 0; i < myIntervalsValues.size(); i++)
+    {
+        if (myIntervalsHeight[i] <= myProxyOrog->getLapseRateH1())
+        {
+            myIntervalsValues1.push_back(myIntervalsValues[i]);
+            myIntervalsHeight1.push_back(myIntervalsHeight[i]);
+        }
+        else
+        {
+            myIntervalsValues2.push_back(myIntervalsValues[i]);
+            myIntervalsHeight2.push_back(myIntervalsHeight[i]);
+        }
+    }
+
+    float m = 0.f, q = 0.f, r2 = 0.f;
+
+    /*! only positive lapse rate */
+    if (myIntervalsValues1.size() == myIntervalsValues.size())
+    {
+        if (! regressionSimple(myPoints, interpolationSettings, orogProxyPos, false, &m, &q, &r2))
+            return false;
+
+        if (r2 >= mySignificativeR2 && m > 0.f)
+        {
+            myProxyOrog->setInversionLapseRate(m);
+            myProxyOrog->setRegressionR2(r2);
+            myProxyOrog->setLapseRateT0(q);
+            myProxyOrog->setLapseRateT1(q + m * myProxyOrog->getLapseRateH1());
+        }
+        else
+        {
+            safeLinearRegression(myIntervalsHeight1, myIntervalsValues1, &q, &m, &r2);
+            myProxyOrog->setRegressionR2(NODATA);
+
+            if (r2 >= mySignificativeR2 && m > 0.f)
+            {
+                myProxyOrog->setLapseRateT0(q);
+                myProxyOrog->setInversionLapseRate(m);
+                myProxyOrog->setLapseRateT1(q + m * myProxyOrog->getLapseRateH1());
+            }
+            else
+            {
+                myProxyOrog->setInversionLapseRate(0.f);
+                myProxyOrog->setLapseRateT0(myIntervalsValues[0]);
+                myProxyOrog->setLapseRateT1(myIntervalsValues[0]);
+            }
+        }
+        return true;
+    }
+
+    /*! check inversion significance */
+    float q1 = 0.f, m1 = 0.f, r2_values = 0.f;
+    safeLinearRegression(myHeights1, myData1, &q1, &m1, &r2_values);
+    if (m1 <= 0.f)
+        r2_values = 0.f;        // inversion lapse rate can't be negative
+
+    float q_int1 = 0.f, m_int1 = 0.f, r2_intervals = 0.f;
+    safeLinearRegression(myIntervalsHeight1, myIntervalsValues1, &q_int1, &m_int1, &r2_intervals);
+    if (m_int1 <= 0.f)
+        r2_intervals = 0.f;     // inversion lapse rate can't be negative
+
+    float q2 = 0.f, m2 = 0.f, r22 = 0.f;
+
+    /*! inversion is not significant neither with data nor with intervals */
+    if (r2_values < mySignificativeR2Inv && r2_intervals < mySignificativeR2Inv)
+    {
+        if (! regressionSimple(myPoints, interpolationSettings, orogProxyPos, false, &m, &q, &r2))
+            return false;
+
+        /*! case 0: regression with all data highly significant */
+        if (r2 >= HIGH_SIGNIFICANCE_R2)
+        {
+            myProxyOrog->setInversionIsSignificative(false);
+            myProxyOrog->setLapseRateH1(NODATA);
+            myProxyOrog->setInversionLapseRate(NODATA);
+            myProxyOrog->setLapseRateT1(NODATA);
+            myProxyOrog->setRegressionR2(r2);
+            if (m > 0.f)
+            {
+                myProxyOrog->setRegressionSlope(0.f);
+                myProxyOrog->setLapseRateT0(myIntervalsValues[0]);
+            }
+            else
+            {
+                myProxyOrog->setRegressionSlope(m);
+                myProxyOrog->setLapseRateT0(q);
+            }
+            return true;
+        }
+
+        /*! case 1: analysis only above inversion, flat lapse rate below */
+        myProxyOrog->setInversionLapseRate(0.f);
+        if (myData2.size() >= MIN_REGRESSION_POINTS)
+        {
+            safeLinearRegression(myHeights2, myData2, &q2, &m2, &r22);
+
+            if (r22 >= mySignificativeR2)
+            {
+                myProxyOrog->setRegressionSlope(std::min(m2, 0.f));
+                myProxyOrog->setLapseRateT0(q2 + m2 * myProxyOrog->getLapseRateH1());
+                myProxyOrog->setLapseRateT1(myProxyOrog->getLapseRateT0());
+                myProxyOrog->setRegressionR2(r22);
+                return true;
+            }
+            else
+            {
+                safeLinearRegression(myIntervalsHeight2, myIntervalsValues2, &q2, &m2, &r22);
+                if (r22 >= mySignificativeR2)
+                {
+                    myProxyOrog->setRegressionSlope(std::min(m2, 0.f));
+                    myProxyOrog->setLapseRateT0(q2 + m2 * myProxyOrog->getLapseRateH1());
+                    myProxyOrog->setLapseRateT1(myProxyOrog->getLapseRateT0());
+                    myProxyOrog->setRegressionR2(r22);
+                    return true;
+                }
+            }
+        }
+
+        myProxyOrog->setInversionIsSignificative(false);
+        myProxyOrog->setLapseRateH1(NODATA);
+        myProxyOrog->setInversionLapseRate(NODATA);
+        myProxyOrog->setLapseRateT1(NODATA);
+
+        /*! case 2: regression with all data */
+        if (r2 >= mySignificativeR2)
+        {
+            if (m > 0.f)
+            {
+                myProxyOrog->setRegressionSlope(0.f);
+                myProxyOrog->setLapseRateT0(myIntervalsValues[0]);
+            }
+            else
+            {
+                myProxyOrog->setRegressionSlope(m);
+                myProxyOrog->setLapseRateT0(q);
+            }
+            myProxyOrog->setRegressionR2(r2);
+            return true;
+        }
+        else
+        {
+            myProxyOrog->setLapseRateT0(myIntervalsValues[0]);
+            myProxyOrog->setRegressionR2(NODATA);
+            if (m > 0.f)
+                myProxyOrog->setRegressionSlope(0.f);
+            else
+                myProxyOrog->setRegressionSlope(climateLapseRate);
+
+            return true;
+        }
+    }
+
+    /*! significance analysis (at least one between r2_values and r2_intervals is significant) */
+    safeLinearRegression(myHeights2, myData2, &q2, &m2, &r22);
+
+    auto clampInversionToMaxHeight = [&]()
+    {
+        if (myProxyOrog->getLapseRateH1() > maxHeightInv)
+        {
+            myProxyOrog->setLapseRateT1(
+                myProxyOrog->getLapseRateT1()
+                - (myProxyOrog->getLapseRateH1() - maxHeightInv) * myProxyOrog->getRegressionSlope());
+            myProxyOrog->setLapseRateH1(maxHeightInv);
+
+            if (myProxyOrog->getLapseRateH1() > myProxyOrog->getLapseRateH0())
+            {
+                myProxyOrog->setInversionLapseRate(
+                    (myProxyOrog->getLapseRateT1() - myProxyOrog->getLapseRateT0())
+                    / (myProxyOrog->getLapseRateH1() - myProxyOrog->getLapseRateH0()));
+            }
+        }
+    };
+
+    float x = NODATA, y = NODATA;
+
+    if (r2_values >= mySignificativeR2Inv && r22 >= mySignificativeR2)
+    {
+        if (m2 > 0.f)       // lapse rate above inversion can't be positive
+        {
+            m2 = 0.f;
+            q2 = myProxyOrog->getLapseRateT1();
+        }
+
+        if (findLinesIntersectionAboveThreshold(q1, m1, q2, m2, minInversionAltitude, &x, &y))
+        {
+            myProxyOrog->setRegressionR2(r22);
+            myProxyOrog->setLapseRateT0(q1);
+            myProxyOrog->setLapseRateT1(y);
+            myProxyOrog->setInversionLapseRate(m1);
+            myProxyOrog->setRegressionSlope(m2);
+            myProxyOrog->setLapseRateH1(x);
+            clampInversionToMaxHeight();
+            return true;
+        }
+    }
+    else if (r2_values < mySignificativeR2Inv && r22 >= mySignificativeR2)
+    {
+        // here r2_intervals >= mySignificativeR2Inv and m_int1 > 0 are guaranteed
+        if (m2 > 0.f)       // lapse rate above inversion can't be positive
+        {
+            m2 = 0.f;
+            q2 = myProxyOrog->getLapseRateT1();
+        }
+
+        if (findLinesIntersectionAboveThreshold(q_int1, m_int1, q2, m2, minInversionAltitude, &x, &y))
+        {
+            myProxyOrog->setRegressionR2(r22);
+            myProxyOrog->setRegressionSlope(m2);
+            myProxyOrog->setLapseRateH1(x);
+            myProxyOrog->setLapseRateT0(q_int1);
+            myProxyOrog->setLapseRateT1(y);
+            myProxyOrog->setInversionLapseRate(m_int1);
+            clampInversionToMaxHeight();
+            return true;
+        }
+    }
+    else if (r2_values >= mySignificativeR2Inv && r22 < mySignificativeR2)
+    {
+        safeLinearRegression(myIntervalsHeight2, myIntervalsValues2, &q, &m, &r2);
+        if (r2 >= mySignificativeR2)
+        {
+            if (m > 0.f)    // lapse rate above inversion can't be positive
+            {
+                m = 0.f;
+                q = myIntervalsValues2[0];      // avg temperature of first interval after inversion
+            }
+
+            if (findLinesIntersectionAboveThreshold(q1, m1, q, m, minInversionAltitude, &x, &y))
+            {
+                myProxyOrog->setLapseRateT0(q1);
+                myProxyOrog->setInversionLapseRate(m1);
+                myProxyOrog->setRegressionSlope(m);
+                myProxyOrog->setRegressionR2(r2);
+                myProxyOrog->setLapseRateH1(x);
+                myProxyOrog->setLapseRateT1(y);
+                clampInversionToMaxHeight();
+                return true;
+            }
+        }
+        else
+        {
+            const float q_clim = myProxyOrog->getLapseRateT1() - climateLapseRate * myProxyOrog->getLapseRateH1();
+            if (findLinesIntersectionAboveThreshold(q1, m1, q_clim, climateLapseRate, minInversionAltitude, &x, &y))
+            {
+                myProxyOrog->setLapseRateT0(q1);
+                myProxyOrog->setInversionLapseRate(m1);
+                myProxyOrog->setRegressionSlope(climateLapseRate);
+                myProxyOrog->setRegressionR2(NODATA);
+                myProxyOrog->setLapseRateH1(x);
+                myProxyOrog->setLapseRateT1(y);
+                clampInversionToMaxHeight();
+                return true;
+            }
+        }
+    }
+    else if (r2_values < mySignificativeR2Inv && r22 < mySignificativeR2)
+    {
+        // here r2_intervals >= mySignificativeR2Inv and m_int1 > 0 are guaranteed
+        safeLinearRegression(myIntervalsHeight2, myIntervalsValues2, &q, &m, &r2);
+
+        if (r2 >= mySignificativeR2)
+        {
+            if (m > 0.f)    // lapse rate above inversion can't be positive
+            {
+                m = 0.f;
+                q = myIntervalsValues2[0];      // avg temperature of first interval after inversion
+            }
+
+            if (findLinesIntersectionAboveThreshold(q_int1, m_int1, q, m, minInversionAltitude, &x, &y))
+            {
+                myProxyOrog->setLapseRateT0(q_int1);
+                myProxyOrog->setInversionLapseRate(m_int1);
+                myProxyOrog->setRegressionSlope(m);
+                myProxyOrog->setRegressionR2(r2);
+                myProxyOrog->setLapseRateH1(x);
+                myProxyOrog->setLapseRateT1(y);
+                clampInversionToMaxHeight();
+                return true;
+            }
+        }
+        else
+        {
+            myProxyOrog->setLapseRateT0(q_int1);
+            myProxyOrog->setInversionLapseRate(m_int1);
+            myProxyOrog->setLapseRateT1(q_int1 + m_int1 * myProxyOrog->getLapseRateH1());
+            myProxyOrog->setRegressionSlope(climateLapseRate);
+            myProxyOrog->setRegressionR2(NODATA);
+            return true;
+        }
+    }
+
+    myProxyOrog->initializeOrography();
+    return regressionGeneric(myPoints, interpolationSettings, orogProxyPos, false);
+}
+
+
+static bool regressionOrographyT_old(std::vector <Crit3DInterpolationDataPoint> &myPoints,
                           Crit3DInterpolationSettings &interpolationSettings, Crit3DClimateParameters* myClimate,
                           const Crit3DTime& myTime, meteoVariable myVar, int orogProxyPos, bool climateExists)
 {
+    constexpr float minInversionAltitude = 40.f;       // [m]
+    constexpr float DELTAZ_INI = 80.f;                 // [m]
     float heightInf, heightSup;
     float myAvg;
     vector <float> myData1, myData2;
@@ -456,12 +903,11 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
     vector <float> myIntervalsValues, myIntervalsValues1, myIntervalsValues2;
     float m, q, r2;
     float r2_values, r2_intervals;
-    float q1, m1, r21, q2, m2, r22;
+    float q1, m1, q2, m2, r22;
     float mySignificativeR2, mySignificativeR2Inv;
     float maxPointsZ, deltaZ;
     float climateLapseRate;
     float x,y;
-    float DELTAZ_INI = 80.;
     float maxHeightInv = interpolationSettings.getMaxHeightInversion();
 
     Crit3DProxy* myProxyOrog = interpolationSettings.getProxy(orogProxyPos);
@@ -483,11 +929,10 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
     heightInf = getMinHeight(myPoints, interpolationSettings.getUseLapseRateCode());
 
     /*! not enough data to define a curve (use climate) */
-    if ((maxPointsZ == heightInf) || (myPoints.size() < MIN_REGRESSION_POINTS))
+    if (isEqual(maxPointsZ, heightInf) || (myPoints.size() < MIN_REGRESSION_POINTS))
         return true;
 
     /*! find intervals averages */
-
     heightSup = heightInf;
     deltaZ = DELTAZ_INI;
     while (heightSup <= maxPointsZ)
@@ -506,7 +951,9 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
         myIntervalsHeight.push_back((heightSup + heightInf) / float(2.));
         myIntervalsValues.push_back(myAvg);
 
-        deltaZ = DELTAZ_INI * expf(heightInf / maxHeightInv);
+        if (maxHeightInv > 0)
+            deltaZ = DELTAZ_INI * expf(heightInf / maxHeightInv);
+
         heightInf = heightSup;
     }
 
@@ -558,14 +1005,13 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
             myIntervalsHeight2.push_back(myIntervalsHeight[i]);
         }
 
-
     /*! only positive lapse rate*/
     if (myProxyOrog->getInversionIsSignificative() && myIntervalsValues1.size() == myIntervalsValues.size())
     {
         if (! regressionSimple(myPoints, interpolationSettings, orogProxyPos, false, &m, &q, &r2))
             return false;
 
-        if (r2 >= mySignificativeR2)
+        if (r2 >= mySignificativeR2 && m > 0.f)
         {
             myProxyOrog->setInversionLapseRate(m);
             myProxyOrog->setRegressionR2(r2);
@@ -574,11 +1020,11 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
         }
         else
         {
-            statistics::linearRegression(myIntervalsHeight1.data(), myIntervalsValues1.data(), (long)myIntervalsHeight1.size(), false, &q, &m, &r2);
+            safeLinearRegression(myIntervalsHeight1, myIntervalsValues1, &q, &m, &r2);
 
             myProxyOrog->setRegressionR2(NODATA);
 
-            if (r2 >= mySignificativeR2)
+            if (r2 >= mySignificativeR2 && m > 0.f)
             {
                 myProxyOrog->setLapseRateT0(q);
                 myProxyOrog->setInversionLapseRate(m);
@@ -595,11 +1041,13 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
     }
 
     /*! check inversion significance */
-    statistics::linearRegression(myHeights1.data(), myData1.data(), long(myHeights1.size()), false, &q1, &m1, &r2_values);
-    if (myIntervalsValues1.size() > 2)
-        statistics::linearRegression(myIntervalsHeight1.data(), myIntervalsValues1.data(), long(myIntervalsHeight1.size()), false, &q, &m, &r2_intervals);
-    else
-        r2_intervals = 0.;
+    safeLinearRegression(myHeights1, myData1, &q1, &m1, &r2_values);
+    if (m1 <= 0.f)
+        r2_values = 0.f;     // inversion lapserate can't be negative
+
+    safeLinearRegression(myIntervalsHeight1, myIntervalsValues1, &q, &m, &r2_intervals);
+    if (m <= 0.f)
+        r2_intervals = 0.f;     // inversion lapserate can't be negative
 
     /*! inversion is not significant with data neither with intervals */
     if (r2_values < mySignificativeR2Inv && r2_intervals < mySignificativeR2Inv)
@@ -622,28 +1070,27 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
 
         /*! case 1: analysis only above inversion, flat lapse rate below */
         myProxyOrog->setInversionLapseRate(0.);
-        statistics::linearRegression(myHeights2.data(), myData2.data(), long(myHeights2.size()), false, &q2, &m2, &r2);
-
-        if (myData2.size() >= MIN_REGRESSION_POINTS)
+        if (myData2.size() >= MIN_REGRESSION_POINTS)  
         {
-            if (r2 >= mySignificativeR2)
+            safeLinearRegression(myHeights2, myData2, &q2, &m2, &r22);
+
+            if (r22 >= mySignificativeR2)
             {
                 myProxyOrog->setRegressionSlope(std::min(m2, float(0.0)));
-                myProxyOrog->setLapseRateT0(q2 + myProxyOrog->getLapseRateH1() * myProxyOrog->getRegressionSlope());
+                myProxyOrog->setLapseRateT0(q2 + m2 * myProxyOrog->getLapseRateH1());
                 myProxyOrog->setLapseRateT1(myProxyOrog->getLapseRateT0());
-                myProxyOrog->setRegressionR2(r2);
+                myProxyOrog->setRegressionR2(r22);
                 return true;
             }
             else
             {
-                statistics::linearRegression(myIntervalsHeight2.data(), myIntervalsValues2.data(),
-                                             int(myIntervalsHeight2.size()), false, &q2, &m2, &r2);
-                if (r2 >= mySignificativeR2)
+                safeLinearRegression(myIntervalsHeight2, myIntervalsValues2, &q2, &m2, &r22);
+                if (r22 >= mySignificativeR2)
                 {
                     myProxyOrog->setRegressionSlope(std::min(m2, float(0.0)));
-                    myProxyOrog->setLapseRateT0(q2 + myProxyOrog->getLapseRateH1() * myProxyOrog->getRegressionSlope());
-                    myProxyOrog->setLapseRateT1(myProxyOrog->getLapseRateT0());;
-                    myProxyOrog->setRegressionR2(r2);
+                    myProxyOrog->setLapseRateT0(q2 + m2 * myProxyOrog->getLapseRateH1());
+                    myProxyOrog->setLapseRateT1(myProxyOrog->getLapseRateT0());
+                    myProxyOrog->setRegressionR2(r22);
                     return true;
                 }
             }
@@ -652,13 +1099,9 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
         myProxyOrog->setInversionIsSignificative(false);
         myProxyOrog->setLapseRateH1(NODATA);
         myProxyOrog->setInversionLapseRate(NODATA);
-        myProxyOrog->setLapseRateT0(q);
         myProxyOrog->setLapseRateT1(NODATA);
 
         /*! case 2: regression with data */
-        if (! regressionSimple(myPoints, interpolationSettings, orogProxyPos, false, &m, &q, &r2))
-            return false;
-
         if (r2 >= mySignificativeR2)
         {
             myProxyOrog->setRegressionSlope(std::min(m, 0.f));
@@ -679,21 +1122,18 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
     }
 
     /*! significance analysis */
-    statistics::linearRegression(myHeights1.data(), myData1.data(), int(myHeights1.size()), false, &q1, &m1, &r21);
-    statistics::linearRegression(myHeights2.data(), myData2.data(), int(myHeights2.size()), false, &q2, &m2, &r22);
-
-    if (m1 <= 0)
-        r21 = 0;
+    safeLinearRegression(myHeights2, myData2, &q2, &m2, &r22);
 
     myProxyOrog->setRegressionR2(r22);
 
-    if (r21 >= mySignificativeR2Inv && r22 >= mySignificativeR2)
+    if (r2_values >= mySignificativeR2Inv && r22 >= mySignificativeR2)
     {
-        if (myHeights2.size() < MIN_REGRESSION_POINTS && m2 > 0.)
+        if (m2 > 0.)        // lapserate above inversion can't be positive
         {
             m2 = 0.;
             q2 = myProxyOrog->getLapseRateT1();
         }
+
         findLinesIntersection(q1, m1, q2, m2, &x, &y);
         myProxyOrog->setLapseRateT0(q1);
         myProxyOrog->setLapseRateT1(y);
@@ -704,25 +1144,28 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
         {
             myProxyOrog->setLapseRateT1(myProxyOrog->getLapseRateT1() - (myProxyOrog->getLapseRateH1() - maxHeightInv) * myProxyOrog->getRegressionSlope());
             myProxyOrog->setLapseRateH1(maxHeightInv);
-            myProxyOrog->setInversionLapseRate((myProxyOrog->getLapseRateT1() - myProxyOrog->getLapseRateT0()) / (myProxyOrog->getLapseRateH1() - myProxyOrog->getLapseRateH0()));
+            if (myProxyOrog->getLapseRateH1() > myProxyOrog->getLapseRateH0())
+            {
+                myProxyOrog->setInversionLapseRate((myProxyOrog->getLapseRateT1() - myProxyOrog->getLapseRateT0())
+                                                   / (myProxyOrog->getLapseRateH1() - myProxyOrog->getLapseRateH0()));
+            }
         }
         return true;
     }
-    else if (r21 < mySignificativeR2Inv && r22 >= mySignificativeR2)
+    else if (r2_values < mySignificativeR2Inv && r22 >= mySignificativeR2)
     {
-        if (myHeights2.size() < MIN_REGRESSION_POINTS && m2 > 0.)
+        if (m2 > 0.)        // lapserate above inversion can't be positive
         {
             m2 = 0.;
             q2 = myProxyOrog->getLapseRateT1();
         }
 
-        statistics::linearRegression(myIntervalsHeight1.data(), myIntervalsValues1.data(),
-                                     long(myIntervalsHeight1.size()), false, &q, &m, &r2);
+        safeLinearRegression(myIntervalsHeight1, myIntervalsValues1, &q, &m, &r2);
 
         myProxyOrog->setRegressionSlope(m2);
-        if (r2 >= mySignificativeR2Inv)
+        if (r2 >= mySignificativeR2Inv && m > 0.f)
         {
-            if (findLinesIntersectionAboveThreshold(q, m, q2, m2, 40, &x, &y))
+            if (findLinesIntersectionAboveThreshold(q, m, q2, m2, minInversionAltitude, &x, &y))
             {
                 myProxyOrog->setLapseRateH1(x);
                 myProxyOrog->setLapseRateT0(q);
@@ -732,7 +1175,11 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
                 {
                     myProxyOrog->setLapseRateT1(myProxyOrog->getLapseRateT1() - (myProxyOrog->getLapseRateH1() - maxHeightInv) * myProxyOrog->getRegressionSlope());
                     myProxyOrog->setLapseRateH1(maxHeightInv);
-                    myProxyOrog->setInversionLapseRate((myProxyOrog->getLapseRateT1() - myProxyOrog->getLapseRateT0()) / (myProxyOrog->getLapseRateH1() - myProxyOrog->getLapseRateH0()));
+                    if (myProxyOrog->getLapseRateH1() > myProxyOrog->getLapseRateH0())
+                    {
+                        myProxyOrog->setInversionLapseRate((myProxyOrog->getLapseRateT1() - myProxyOrog->getLapseRateT0())
+                                                           / (myProxyOrog->getLapseRateH1() - myProxyOrog->getLapseRateH0()));
+                    }
                 }
                 return true;
             }
@@ -745,16 +1192,20 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
             return true;
         }
     }
-    else if (r21 >= mySignificativeR2Inv && r22 < mySignificativeR2)
+    else if (r2_values >= mySignificativeR2Inv && r22 < mySignificativeR2)
     {
         myProxyOrog->setLapseRateT0(q1);
         myProxyOrog->setInversionLapseRate(m1);
 
-        statistics::linearRegression(myIntervalsHeight2.data(), myIntervalsValues2.data(),
-                                     long(myIntervalsHeight2.size()), false, &q, &m, &r2);
+        safeLinearRegression(myIntervalsHeight2, myIntervalsValues2, &q, &m, &r2);
         if (r2 >= mySignificativeR2)
         {
-            myProxyOrog->setRegressionSlope(std::min(m, float(0.)));
+            if (m > 0.)     //  lapserate above inversion can't be positive
+            {
+                m = 0.;
+                q = myIntervalsValues2[0];      // avg temperature of first interval after inversion
+            }
+            myProxyOrog->setRegressionSlope(m);
             findLinesIntersection(myProxyOrog->getLapseRateT0(), myProxyOrog->getInversionLapseRate(), q, myProxyOrog->getRegressionSlope(), &x, &y);
             myProxyOrog->setLapseRateH1(x);
             myProxyOrog->setLapseRateT1(y);
@@ -768,12 +1219,11 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
         }
         return true;
     }
-    else if (r21 < mySignificativeR2Inv && r22 < mySignificativeR2)
+    else if (r2_values < mySignificativeR2Inv && r22 < mySignificativeR2)
     {
-        statistics::linearRegression(myIntervalsHeight1.data(), myIntervalsValues1.data(),
-                                     long(myIntervalsHeight1.size()), false, &q, &m, &r2);
+        safeLinearRegression(myIntervalsHeight1, myIntervalsValues1, &q, &m, &r2);
 
-        if (r2 >= mySignificativeR2Inv)
+        if (r2 >= mySignificativeR2Inv && m > 0.f)
         {
             myProxyOrog->setLapseRateT0(q);
             myProxyOrog->setInversionLapseRate(m);
@@ -786,13 +1236,19 @@ static bool regressionOrographyT(std::vector <Crit3DInterpolationDataPoint> &myP
             myProxyOrog->setLapseRateT1(myProxyOrog->getLapseRateT0());
         }
 
-        statistics::linearRegression(myIntervalsHeight2.data(), myIntervalsValues2.data(),
-                                     long(myIntervalsHeight2.size()), false, &q, &m, &r2);
+        safeLinearRegression(myIntervalsHeight2, myIntervalsValues2, &q, &m, &r2);
 
         if (r2 >= mySignificativeR2)
         {
-            myProxyOrog->setRegressionSlope(std::min(m, 0.f));
-            if (findLinesIntersectionAboveThreshold(myProxyOrog->getLapseRateT0(), myProxyOrog->getInversionLapseRate(), q, myProxyOrog->getRegressionSlope(), 40, &x, &y))
+            // check lapserate (no positive values)
+            if (m > 0.)
+            {
+                m = 0.;
+                q = myIntervalsValues2[0];      // avg temperature of first interval after inversion
+            }
+            myProxyOrog->setRegressionSlope(m);
+            if (findLinesIntersectionAboveThreshold(myProxyOrog->getLapseRateT0(), myProxyOrog->getInversionLapseRate(),
+                                                    q, myProxyOrog->getRegressionSlope(), minInversionAltitude, &x, &y))
             {
                 myProxyOrog->setLapseRateH1(x);
                 myProxyOrog->setLapseRateT1(y);

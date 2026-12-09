@@ -99,6 +99,7 @@ enum estimatedFunction {FUNCTION_CODE_SPHERICAL, FUNCTION_CODE_LINEAR, FUNCTION_
         double normGeneric(int idFunction, double *parameters, int nrParameters, double *x, double *y,  int nrData);
 
         double modifiedVanGenuchten(double psi, double *parameters, bool isRestricted);
+        double mualemIntegral(double Y, double p, double n);
 
         bool cubicSplineYearInterpolate(const float *monthlyAvg, float *outputDailyValues);
         void quadrSplineYearInterpolate(float *meanY, float *dayVal);

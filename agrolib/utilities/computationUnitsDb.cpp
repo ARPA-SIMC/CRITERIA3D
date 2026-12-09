@@ -163,7 +163,7 @@ bool ComputationUnitsDB::readComputationUnitList(std::vector<Crit1DCompUnit> &un
     bool existWaterRetentionData = fieldList.contains("water_retention_fitting");
     bool existUseWaterTable = fieldList.contains("use_water_table");
     bool existOptimalIrrigation = fieldList.contains("optimal_irrigation");
-    bool existSlope = fieldList.contains("slope");
+    bool existSlope = fieldList.contains("slope_angle") || fieldList.contains("slope");
     // TODO others
 
     QString queryString = "SELECT * FROM " + compUnitsTable;
@@ -221,9 +221,15 @@ bool ComputationUnitsDB::readComputationUnitList(std::vector<Crit1DCompUnit> &un
             unitList[i].useWaterRetentionData = query.value("water_retention_fitting").toBool();
         if (existSlope)
         {
-            double slope;
-            if (getValue(query.value("slope"), &slope))
-                unitList[i].slope = slope;
+            double slopeAngle;
+            if (getValue(query.value("slope_angle"), &slopeAngle))
+            {
+                unitList[i].slope = tan(slopeAngle * DEG_TO_RAD);       // slopeAngle [degrees] -> slope [-];
+            }
+            else if (getValue(query.value("slope"), &slopeAngle))
+            {
+                unitList[i].slope = tan(slopeAngle * DEG_TO_RAD);       // slopeAngle [degrees] -> slope [-];
+            }
         }
 
         i++;

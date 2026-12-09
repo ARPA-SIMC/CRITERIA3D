@@ -2,7 +2,8 @@
 #define CROPDBQUERY_H
 
     #include <QString>
-    class QSqlDatabase;
+    #include <QList>
+    #include <QSqlDatabase>
 
     bool getCropIdList(const QSqlDatabase &dbCrop, QList<QString>& cropIdList, QString& errorStr);
 
