@@ -9,8 +9,8 @@
     namespace soil {
 
         constexpr double MINIMUM_ORGANIC_MATTER = 0.005;    /*!< [-] organic matter fraction  */
-        constexpr double MIN_POROSITY = 0.05;               /*!< physical lower bound for soil [m3 m-3]  */
-        constexpr double MAX_POROSITY = 0.95;               /*!< physical upper bound for soil [m3 m-3]  */
+        constexpr double MIN_POROSITY = 0.05;               /*!< [m3 m-3] physical lower bound for soil */
+        constexpr double MAX_POROSITY = 0.95;               /*!< [m3 m-3] physical upper bound for soil */
         constexpr double TRAPPED_AIR_FRACTION = 0.05;       /*!< [-] fraction of total porosity remaining air-filled at saturation */
 
         enum units {METER, KPA, CM};
