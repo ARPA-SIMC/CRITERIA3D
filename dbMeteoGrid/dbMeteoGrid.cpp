@@ -137,7 +137,7 @@ bool Crit3DMeteoGridDbHandler::parseXMLGrid(QString xmlFileName, QString &errorS
                     }
                     _connection.name = child.toElement().text();
                     // remove white spaces
-                    _connection.server = _connection.server.simplified();
+                    _connection.name = _connection.name.simplified();
                 }
                 else if (myTag == "USER")
                 {
@@ -699,17 +699,17 @@ bool Crit3DMeteoGridDbHandler::checkXML(QString &errorStr)
         {
             if (_tableHourly.varcode[i].varCode == NODATA)
             {
-                errorStr = "Missing daily var code";
+                errorStr = "Missing hourly var code";
                 return false;
             }
             if (_tableHourly.varcode[i].varPragaName.isNull() || _tableHourly.varcode[i].varPragaName.isEmpty())
             {
-                errorStr = "Missing daily varPragaName";
+                errorStr = "Missing hourly varPragaName";
                 return false;
             }
             if (_gridStructure.isFixedFields() == true && (_tableHourly.varcode[i].varField.isNull() || _tableHourly.varcode[i].varField.isEmpty()) )
             {
-                errorStr = "Fixed Field: Missing daily varField";
+                errorStr = "Fixed Field: Missing hourly varField";
                 return false;
             }
         }
@@ -945,15 +945,21 @@ bool Crit3DMeteoGridDbHandler::openDatabase(QString &errorStr)
 {
     if (! _db.isOpen())
     {
-        if (_connection.provider.toUpper() == "MYSQL")
+        if (_connection.provider.toUpper() != "MYSQL")
         {
-            _db = QSqlDatabase::addDatabase("QMYSQL", QUuid::createUuid().toString());
+            errorStr = "Provider not supported: " + _connection.provider;
+            return false;
         }
+
+        closeDatabase();    // libera un'eventuale connessione precedente
+
+        _db = QSqlDatabase::addDatabase("QMYSQL", QUuid::createUuid().toString());
 
         _db.setHostName(_connection.server);
         _db.setDatabaseName(_connection.name);
         _db.setUserName(_connection.user);
         _db.setPassword(_connection.password);
+        // _db.setPort(_connection.port);
 
         if (!_db.open())
         {
@@ -968,15 +974,19 @@ bool Crit3DMeteoGridDbHandler::openDatabase(QString &errorStr)
 
 bool Crit3DMeteoGridDbHandler::openNewConnection(QSqlDatabase &myDb, const QString &connectionName, QString &errorStr)
 {
-    if (_connection.provider.toUpper() == "MYSQL")
+    if (_connection.provider.toUpper() != "MYSQL")
     {
-        myDb = QSqlDatabase::addDatabase("QMYSQL", connectionName);
+        errorStr = "Provider not supported: " + _connection.provider;
+        return false;
     }
+
+    myDb = QSqlDatabase::addDatabase("QMYSQL", connectionName);
 
     myDb.setHostName(_connection.server);
     myDb.setDatabaseName(_connection.name);
     myDb.setUserName(_connection.user);
     myDb.setPassword(_connection.password);
+    // _db.setPort(_connection.port);
 
     if (! myDb.open())
     {
@@ -988,113 +998,125 @@ bool Crit3DMeteoGridDbHandler::openNewConnection(QSqlDatabase &myDb, const QStri
 }
 
 
-bool Crit3DMeteoGridDbHandler::newDatabase(QString &errorStr)
+bool Crit3DMeteoGridDbHandler::openServerConnection(QString &errorStr)
 {
-    if (_connection.provider.toUpper() == "MYSQL")
+    if (_connection.provider.toUpper() != "MYSQL")
     {
-        _db = QSqlDatabase::addDatabase("QMYSQL", QUuid::createUuid().toString());
+        errorStr = "Provider not supported: " + _connection.provider;
+        return false;
     }
 
+    closeDatabase();    // libera un'eventuale connessione precedente
+
+    _db = QSqlDatabase::addDatabase("QMYSQL", QUuid::createUuid().toString());
     _db.setHostName(_connection.server);
     _db.setUserName(_connection.user);
     _db.setPassword(_connection.password);
-    _db.open();
+    // _db.setPort(_connection.port);
 
-    QSqlQuery query(_db);
-
-    query.exec("CREATE DATABASE IF NOT EXISTS " + _connection.name);
-
-    if (! query.exec())
-    {
-       errorStr = "MySQL error:" + query.lastError().text();
-       return false;
-    }
-
-    _db.setDatabaseName(_connection.name);
     if (! _db.open())
     {
-        errorStr = "Connection with database fail!\n" + _db.lastError().text();
-       return false;
+        errorStr = "Connection with server failed!\n" + _db.lastError().text();
+        return false;
     }
 
     return true;
+}
+
+
+bool Crit3DMeteoGridDbHandler::checkExistDatabase(bool &exists, QString &errorStr)
+{
+    exists = false;
+
+    if (! openServerConnection(errorStr))
+        return false;
+
+    bool isOk = true;
+    {
+        QSqlQuery query(_db);
+        query.prepare("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = :name");
+        query.bindValue(":name", _connection.name);
+
+        if (query.exec())
+        {
+            exists = query.next();
+        }
+        else
+        {
+            errorStr = "MySQL error: " + query.lastError().text();
+            isOk = false;
+        }
+    }   // query distrutta qui, prima di closeDatabase
+
+    closeDatabase();
+    return isOk;
 }
 
 
 bool Crit3DMeteoGridDbHandler::deleteDatabase(QString &errorStr)
 {
-    QSqlQuery query(_db);
-
-    query.exec( "DROP DATABASE IF EXISTS " + _connection.name);
-
-    if (! query.exec())
+    if (! _db.isOpen())
     {
-       errorStr = "MySQL error:" + query.lastError().text();
-       return false;
+        errorStr = "Database connection is not open.";
+        return false;
+    }
+
+    QSqlQuery query(_db);
+    if (! query.exec("DROP DATABASE IF EXISTS `" + _connection.name + "`"))
+    {
+        errorStr = "MySQL error: " + query.lastError().text();
+        return false;
     }
 
     return true;
 }
 
 
-bool Crit3DMeteoGridDbHandler::newDatabase(QString &errorStr, const QString &connectionName)
+// create new database - if it exists will be deleted
+bool Crit3DMeteoGridDbHandler::newDatabase(QString &errorStr, const QString &dbName)
 {
-    if (_connection.provider.toUpper() == "MYSQL")
+    if (! openServerConnection(errorStr))
+        return false;
+
     {
-        _db = QSqlDatabase::addDatabase("QMYSQL", connectionName);
+        QSqlQuery query(_db);
+
+        if (! query.exec("DROP DATABASE IF EXISTS `" + dbName + "`"))
+        {
+            errorStr = "MySQL error: " + query.lastError().text();
+            closeDatabase();
+            return false;
+        }
+
+        if (! query.exec("CREATE DATABASE `" + dbName + "`"))
+        {
+            errorStr = "MySQL error: " + query.lastError().text();
+            closeDatabase();
+            return false;
+        }
     }
 
-    _db.setHostName(_connection.server);
-    _db.setUserName(_connection.user);
-    _db.setPassword(_connection.password);
-    _db.open();
-
-    QSqlQuery query(_db);
-
-    query.exec("CREATE DATABASE IF NOT EXISTS " + _connection.name);
-
-    if (! query.exec())
-    {
-       errorStr = "MySQL error:" + query.lastError().text();
-       return false;
-    }
-
-    _db.setDatabaseName(_connection.name);
+    _db.close();
+    _db.setDatabaseName(dbName);
     if (! _db.open())
     {
-       errorStr = "Connection with database fail!\n" + _db.lastError().text();
-       return false;
+        errorStr = "Connection with database failed!\n" + _db.lastError().text();
+        return false;
     }
 
     return true;
 }
 
 
-bool Crit3DMeteoGridDbHandler::openDatabase(QString &errorStr, const QString &connectionName)
+bool Crit3DMeteoGridDbHandler::newDatabase(QString &errorStr)
 {
-    if (_connection.provider.toUpper() == "MYSQL")
-    {
-        _db = QSqlDatabase::addDatabase("QMYSQL", connectionName);
-    }
-
-    _db.setHostName(_connection.server);
-    _db.setDatabaseName(_connection.name);
-    _db.setUserName(_connection.user);
-    _db.setPassword(_connection.password);
-
-    if (! _db.open())
-    {
-       errorStr = "Connection with database fail.\n" + _db.lastError().text();
-       return false;
-    }
-
-    return true;
+    return newDatabase(errorStr, _connection.name);
 }
 
 
 void Crit3DMeteoGridDbHandler::closeDatabase()
 {
-    if (_db.isValid() && _db.isOpen())
+    if (_db.isValid())
     {
         QString connection = _db.connectionName();
         _db.close();
@@ -1177,8 +1199,8 @@ bool Crit3DMeteoGridDbHandler::loadCellProperties(QString &errorStr)
                 return false;
             }
 
-            if (row < _meteoGrid->gridStructure().header().nrRows
-                && col < _meteoGrid->gridStructure().header().nrCols)
+            if (row >= 0 && row < _meteoGrid->gridStructure().header().nrRows
+                && col >= 0 && col < _meteoGrid->gridStructure().header().nrCols)
             {
                 double x, y;
                 _meteoGrid->fillMeteoPoint(row, col, code.toStdString(), name.toStdString(), dataset, height, active, x, y);
@@ -1216,23 +1238,23 @@ bool Crit3DMeteoGridDbHandler::newCellProperties(QString &errorStr)
 bool Crit3DMeteoGridDbHandler::writeCellProperties(const Crit3DMeteoGridStructure& myStructure, QString &errorStr)
 {
     QSqlQuery qry(_db);
-    QString table = "CellsProperties";
-    int id = 0;
+    const QString table = "CellsProperties";
 
-    std::string dataset = _connection.name.toStdString();
+    const std::string dataset = _connection.name.toStdString();
+
     QString statement = QString(("INSERT INTO `%1` (`Code`, `Row`, `Col`,`X`,`Y`, `Active`) VALUES ")).arg(table);
-    QString myCode;
-    double x, y;
 
     // standard QGis: first value at top left
+    int id = 0;
     for (int col = 0; col < myStructure.nrCol(); col++)
     {
         for (int row = myStructure.nrRow() - 1; row>=0; row--)
         {
-            id = id + 1;
-            myCode = QString("%1").arg(id, 6, 10, QChar('0'));
-            _meteoGrid->fillMeteoPoint(row, col, myCode.toStdString(), "", dataset, NODATA, 1, x ,y);
-            statement += QString(" ('%1','%2','%3','%4','%5',1),").arg(myCode).arg(row).arg(col).arg(x).arg(y);
+            id++;
+            const QString myCode = QString("%1").arg(id, 6, 10, QChar('0'));
+            double utmx, utmy;
+            _meteoGrid->fillMeteoPoint(row, col, myCode.toStdString(), "", dataset, NODATA, 1, utmx, utmy);
+            statement += QString(" ('%1','%2','%3','%4','%5',1),").arg(myCode).arg(row).arg(col).arg(utmx, 0, 'f', 2).arg(utmy, 0, 'f', 2);
         }
     }
     statement = statement.left(statement.length() - 1);
@@ -1351,8 +1373,8 @@ bool Crit3DMeteoGridDbHandler::loadIdMeteoProperties(QString &errorStr, const QS
                 return false;
             }
 
-            if (row < _meteoGrid->gridStructure().header().nrRows
-                && col < _meteoGrid->gridStructure().header().nrCols)
+            if (row >= 0 && row < _meteoGrid->gridStructure().header().nrRows &&
+                col >= 0 && col < _meteoGrid->gridStructure().header().nrCols)
             {
                 double x, y;
                 _meteoGrid->fillMeteoPoint(row, col, code.toStdString(), name.toStdString(), dataset, height, active, x, y);
@@ -1378,11 +1400,11 @@ bool Crit3DMeteoGridDbHandler::updateMeteoGridDate(QString &errorStr)
         return false;
     }
 
+    QString tableNotFoundError = "1146";
+
+    std::string id;
     int row = 0;
     int col = 0;
-    QString tableNotFoundError = "1146";
-    std::string id;
-
     if (!_meteoGrid->findFirstActiveMeteoPoint(&id, &row, &col))
     {
         errorStr = "No active cells.";
@@ -1399,16 +1421,18 @@ bool Crit3DMeteoGridDbHandler::updateMeteoGridDate(QString &errorStr)
     _firstMonthlyDate = noDate;
 
     QString tableD = _tableDaily.prefix + QString::fromStdString(id) + _tableDaily.postFix;
-    QString tableH = _tableHourly.prefix + QString::fromStdString(id) + _tableHourly.postFix;
-    QString tableM = "MonthlyData";
 
     QSqlQuery qry(_db);
-    bool noTables = false;
 
+    bool dailyOk = false;
     if (_tableDaily.exists)
     {
         QString statement = QString("SELECT MIN(%1) as minDate, MAX(%1) as maxDate FROM `%2`").arg(_tableDaily.fieldTime, tableD);
-        if(! qry.exec(statement) )
+        if( qry.exec(statement) )
+        {
+            dailyOk = true;
+        }
+        else
         {
             while( qry.lastError().nativeErrorCode() == tableNotFoundError
                    && (col < _gridStructure.header().nrCols-1
@@ -1416,11 +1440,11 @@ bool Crit3DMeteoGridDbHandler::updateMeteoGridDate(QString &errorStr)
             {
                 if ( col < _gridStructure.header().nrCols-1)
                 {
-                    col = col + 1;
+                    col++;
                 }
                 else if( row < _gridStructure.header().nrRows-1)
                 {
-                    row = row + 1;
+                    row++;
                     col = 0;
                 }
 
@@ -1428,22 +1452,25 @@ bool Crit3DMeteoGridDbHandler::updateMeteoGridDate(QString &errorStr)
                 {   
                     tableD = _tableDaily.prefix + QString::fromStdString(id) + _tableDaily.postFix;
                     statement = QString("SELECT MIN(%1) as minDate, MAX(%1) as maxDate FROM `%2`").arg(_tableDaily.fieldTime, tableD);
-                    qry.exec(statement);
+                    if (qry.exec(statement))
+                    {
+                        dailyOk = true;
+                        break;
+                    }
                 }
                 else
-                {
-                    noTables = true;
                     break;
-                }
             }
         }
 
-        if ( qry.lastError().type() != QSqlError::NoError )
+        if (qry.lastError().type() != QSqlError::NoError
+            && qry.lastError().nativeErrorCode() != tableNotFoundError)
         {
             errorStr = qry.lastError().text();
             return false;
         }
-        else if (! noTables)
+
+        if (dailyOk)
         {
             if (qry.next())
             {
@@ -1466,11 +1493,21 @@ bool Crit3DMeteoGridDbHandler::updateMeteoGridDate(QString &errorStr)
         }
     }
 
+    bool hourlyOk = false;
     if (_tableHourly.exists)
     {
-        tableH = _tableHourly.prefix + QString::fromStdString(id) + _tableHourly.postFix;
+        row = 0;
+        col = 0;
+        _meteoGrid->findFirstActiveMeteoPoint(&id, &row, &col);
+        QString tableH = _tableHourly.prefix + QString::fromStdString(id) + _tableHourly.postFix;
+
         QString statement = QString("SELECT MIN(%1) as minDate, MAX(%1) as maxDate FROM `%2`").arg(_tableHourly.fieldTime, tableH);
-        if(! qry.exec(statement) )
+
+        if(qry.exec(statement))
+        {
+            hourlyOk = true;
+        }
+        else
         {
             while( qry.lastError().nativeErrorCode() == tableNotFoundError
                    && (col < _gridStructure.header().nrCols-1
@@ -1478,11 +1515,11 @@ bool Crit3DMeteoGridDbHandler::updateMeteoGridDate(QString &errorStr)
             {
                 if ( col < _gridStructure.header().nrCols-1)
                 {
-                    col = col + 1;
+                    col++;
                 }
                 else if( row < _gridStructure.header().nrRows-1)
                 {
-                    row = row + 1;
+                    row++;
                     col = 0;
                 }
 
@@ -1491,24 +1528,25 @@ bool Crit3DMeteoGridDbHandler::updateMeteoGridDate(QString &errorStr)
                     tableH = _tableHourly.prefix + QString::fromStdString(id) + _tableHourly.postFix;
 
                     statement = QString("SELECT MIN(%1) as minDate, MAX(%1) as maxDate FROM `%2`").arg(_tableHourly.fieldTime, tableH);
-                    qry.exec(statement);
+                    if (qry.exec(statement))
+                    {
+                        hourlyOk = true;
+                        break;
+                    }
                 }
                 else
-                {
-                    noTables = true;
                     break;
-                }
             }
         }
 
-        if (noTables) return true;
-
-        if (qry.lastError().type() != QSqlError::NoError && qry.lastError().nativeErrorCode() != tableNotFoundError)
+        if (qry.lastError().type() != QSqlError::NoError
+            && qry.lastError().nativeErrorCode() != tableNotFoundError)
         {
             errorStr = qry.lastError().text();
             return false;
         }
-        else
+
+        if (hourlyOk)
         {
             if (qry.next())
             {
@@ -1534,10 +1572,10 @@ bool Crit3DMeteoGridDbHandler::updateMeteoGridDate(QString &errorStr)
 
     if (_tableMonthly.exists)
     {
-        QString table = "MonthlyData";
+        QString tableM = "MonthlyData";
         QString statement = QString("CREATE TABLE IF NOT EXISTS `%1`"
                                     "(PragaYear smallint(4) UNSIGNED, PragaMonth tinyint(2) UNSIGNED, PointCode VARCHAR(6), "
-                                    "VariableCode tinyint(3) UNSIGNED, Value float(6,1), PRIMARY KEY(PragaYear,PragaMonth,PointCode,VariableCode))").arg(table);
+                                    "VariableCode tinyint(3) UNSIGNED, Value float(6,1), PRIMARY KEY(PragaYear,PragaMonth,PointCode,VariableCode))").arg(tableM);
 
         if(! qry.exec(statement) )
         {
@@ -1545,10 +1583,11 @@ bool Crit3DMeteoGridDbHandler::updateMeteoGridDate(QString &errorStr)
             return false;
         }
 
-        int minPragaYear;
-        int maxPragaYear;
-        int minPragaMonth;
-        int maxPragaMonth;
+        int minPragaYear = NODATA;
+        int maxPragaYear = NODATA;
+        int minPragaMonth = NODATA;
+        int maxPragaMonth = NODATA;
+
         statement = QString("SELECT MIN(%1) as minYear, MAX(%1) as maxYear FROM `%2`").arg("PragaYear", tableM);
         qry.exec(statement);
 
@@ -2181,7 +2220,7 @@ bool Crit3DMeteoGridDbHandler::loadGridHourlyDataFixedFields(QString &errorStr, 
 
 
 bool Crit3DMeteoGridDbHandler::loadGridMonthlySingleDate(QSqlDatabase &myDb, const QString &meteoPointId,
-                                                         const QDate &myDate, QString errorStr)
+                                                         const QDate &myDate, QString &errorStr)
 {
     errorStr.clear();
 
@@ -4049,7 +4088,7 @@ QDate Crit3DMeteoGridDbHandler::getLastHourlyDate() const
 }
 
 
-QDate Crit3DMeteoGridDbHandler::getFirstMonthlytDate() const
+QDate Crit3DMeteoGridDbHandler::getFirstMonthlyDate() const
 {
     if (_firstMonthlyDate.year() == 1800)
     {

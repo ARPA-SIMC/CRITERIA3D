@@ -63,7 +63,6 @@
         Crit3DMeteoGridStructure& gridStructure() { return _gridStructure; }
 
         Crit3DMeteoGrid *meteoGrid() const { return _meteoGrid; }
-        void setMeteoGrid(Crit3DMeteoGrid *meteoGrid) { _meteoGrid = meteoGrid; }
 
         int getActiveCellsNr();
 
@@ -75,11 +74,13 @@
         QString tableHourlyModel() const { return _tableHourlyModel; }
 
         bool openDatabase(QString &errorStr);
-        bool openDatabase(QString &errorStr, const QString &connectionName);
         bool openNewConnection(QSqlDatabase &myDb, const QString &connectionName, QString &errorStr);
+        bool openServerConnection(QString &errorStr);
 
+        bool newDatabase(QString &errorStr, const QString &dbName);
         bool newDatabase(QString &errorStr);
-        bool newDatabase(QString &errorStr, const QString &connectionName);
+        bool checkExistDatabase(bool &exists, QString &errorStr);
+
         bool deleteDatabase(QString &errorStr);
         void closeDatabase();
         bool parseXMLFile(const QString &xmlFileName, QDomDocument &xmlDoc, QString &errorStr);
@@ -119,7 +120,7 @@
         bool loadGridHourlyDataEnsemble(QString &errorStr, QString meteoPoint, int memberNr, QDateTime first, QDateTime last);
         bool loadGridMonthlyData(QSqlDatabase &myDb, const QString meteoPointId, QDate firstDate, QDate lastDate, QString &errorStr);
         bool loadGridAllMonthlyData(QString &errorStr, QDate firstDate, QDate lastDate);
-        bool loadGridMonthlySingleDate(QSqlDatabase &myDb, const QString &meteoPointId, const QDate &myDate, QString errorStr);
+        bool loadGridMonthlySingleDate(QSqlDatabase &myDb, const QString &meteoPointId, const QDate &myDate, QString &errorStr);
 
         bool importDailyDataCsv(QString &errorStr, const QString &csvFileName, QList<QString> &meteoVarList);
 
@@ -177,7 +178,7 @@
 
         bool cleanDailyOldData(QString &errorStr, const QDate &myDate);
         bool saveListHourlyData(QString &errorStr, const QString &meteoPointID, const QDateTime &firstDateTime, meteoVariable meteoVar, const QList<float> &values);
-        bool saveCellCurrentGridDaily(QString &errorStr, const QString &meteoPointID, const QDate &ate, int varCode, float value);
+        bool saveCellCurrentGridDaily(QString &errorStr, const QString &meteoPointID, const QDate &myDate, int varCode, float value);
 
         bool saveCellCurrentGridDailyList(const QString &meteoPointID, const QList<QString> &listEntries, QString &errorStr);
         bool saveCellCurrentGridHourlyList(const QString &meteoPointID, const QList<QString> &listEntries, QString &errorStr);
@@ -216,7 +217,7 @@
         QDate getLastDailyDate() const;
         QDate getFirstHourlyDate() const;
         QDate getLastHourlyDate() const;
-        QDate getFirstMonthlytDate() const;
+        QDate getFirstMonthlyDate() const;
         QDate getLastMonthlyDate() const;
 
         bool isDaily();
