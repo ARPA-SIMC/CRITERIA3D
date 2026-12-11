@@ -529,7 +529,7 @@ bool Crit3DProject::initializeCropWithClimateData()
                 float tmax = climateParameters.getClimateVar(dailyAirTemperatureMax, myDate.month,
                                                              height, quality->getReferenceHeight());
 
-                double currentDD = cropList[index].getDailyDegreeIncrease(tmin, tmax);
+                double currentDD = cropList[index].getDailyDegreeIncrease(tmin, tmax, DD_SINGLE_SINE);
                 if (!isEqual(currentDD, NODATA))
                 {
                     degreeDays += currentDD;
@@ -537,7 +537,7 @@ bool Crit3DProject::initializeCropWithClimateData()
             }
 
             degreeDaysMap.value[row][col] = float(degreeDays);
-            laiMap.value[row][col] = cropList[index].computeSimpleLAI(degreeDays, gisSettings.startLocation.latitude,
+            laiMap.value[row][col] = cropList[index].getSimpleLAI(degreeDays, gisSettings.startLocation.latitude,
                                                                       currentDate.dayOfYear());
         }
     }
@@ -589,7 +589,7 @@ bool Crit3DProject::initializeCropFromDegreeDays(gis::Crit3DRasterGrid &myDegree
             if (! isEqual(currentDegreeDay, myDegreeMap.header.flag))
             {
                 degreeDaysMap.value[row][col] = currentDegreeDay;
-                laiMap.value[row][col] = cropList[index].computeSimpleLAI(degreeDaysMap.value[row][col],
+                laiMap.value[row][col] = cropList[index].getSimpleLAI(degreeDaysMap.value[row][col],
                                                  gisSettings.startLocation.latitude, currentDoy);
             }
         }
@@ -677,7 +677,7 @@ void Crit3DProject::dailyUpdateCropMaps(const QDate &myDate)
             if(isEqual(tmin, flag) || isEqual(tmax, flag))
                 continue;
 
-            double dailyDD = cropList[index].getDailyDegreeIncrease(tmin, tmax);
+            double dailyDD = cropList[index].getDailyDegreeIncrease(tmin, tmax, DD_SINGLE_SINE);
 
             if (isEqual(dailyDD, NODATA))
                 continue;
@@ -691,7 +691,7 @@ void Crit3DProject::dailyUpdateCropMaps(const QDate &myDate)
                 degreeDaysMap.value[row][col] += static_cast<float>(dailyDD);
             }
 
-            laiMap.value[row][col] = cropList[index].computeSimpleLAI(degreeDaysMap.value[row][col],
+            laiMap.value[row][col] = cropList[index].getSimpleLAI(degreeDaysMap.value[row][col],
                                             gisSettings.startLocation.latitude, currentDoy);
         }
     }

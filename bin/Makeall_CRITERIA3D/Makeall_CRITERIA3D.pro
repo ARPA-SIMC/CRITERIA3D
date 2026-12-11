@@ -2,7 +2,7 @@ TEMPLATE = subdirs
 
 SUBDIRS =       ../../agrolib/mathFunctions ../../agrolib/crit3dDate ../../agrolib/soilFluxes3D \
                 ../../agrolib/gis ../../agrolib/meteo ../../agrolib/soil ../../agrolib/crop  \
-                ../../agrolib/utilities ../../agrolib/interpolation ../../agrolib/solarRadiation  \
+                ../../agrolib/utilities ../../agrolib/cropDb ../../agrolib/interpolation ../../agrolib/solarRadiation  \
                 ../../agrolib/waterTable ../../agrolib/dbMeteoPoints ../../agrolib/outputPoints \
                 ../../agrolib/dbMeteoGrid  ../../agrolib/proxyWidget ../../agrolib/commonChartElements  \
                 ../../agrolib/commonDialogs ../../agrolib/meteoWidget ../../agrolib/project  \

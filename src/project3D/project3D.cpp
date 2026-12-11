@@ -1429,11 +1429,13 @@ bool Project3D::loadCropDatabase(const QString &fileName)
     cropList.resize(landUnitList.size());
     for (int i = 0; i < int(landUnitList.size()); i++)
     {
-        if (landUnitList[i].idCrop.isEmpty()) continue;
+        if (landUnitList[i].idCrop.empty())
+            continue;
 
-        if (! loadCropParameters(dbCrop, landUnitList[i].idCrop, cropList[i], errorString))
+        const QString idCrop = QString::fromStdString(landUnitList[i].idCrop);
+        if (! loadCropParameters(dbCrop, idCrop, cropList[i], errorString))
         {
-            QString infoStr = "Error in reading crop data: " + landUnitList[i].idCrop;
+            QString infoStr = "Error in reading crop data: " + idCrop;
             logError(infoStr + "\n" + errorString);
             return false;
         }
@@ -1526,7 +1528,7 @@ bool Project3D::isCrop(int unitIndex)
     if (unitIndex == NODATA)
         return false;
 
-    QString idCrop = landUnitList[unitIndex].idCrop.toUpper();
+    const QString idCrop = QString::fromStdString(landUnitList[unitIndex].idCrop).toUpper();
 
     if (idCrop.isEmpty() || idCrop == "BARE")
         return false;
