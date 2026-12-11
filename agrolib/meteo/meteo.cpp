@@ -269,7 +269,7 @@ float dailyAverageT(float tMin, float tMax)
         quality::qualityType qualityTmin = qualityCheck.syntacticQualitySingleValue(dailyAirTemperatureMin, tMin);
         quality::qualityType qualityTmax = qualityCheck.syntacticQualitySingleValue(dailyAirTemperatureMax, tMax);
 
-        if (qualityTmin  == quality::accepted && qualityTmax == quality::accepted)
+        if (qualityTmin == quality::accepted && qualityTmax == quality::accepted)
             return (tMin + tMax) * 0.5f;
         else
             return NODATA;

@@ -1414,13 +1414,13 @@ bool Project::loadMeteoGridDB(QString xmlName)
     if (! meteoGridDbHandler->parseXMLGrid(xmlName, errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->openDatabase(errorString))
+    if (! meteoGridDbHandler->openDatabase(errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->loadCellProperties(errorString))
+    if (! meteoGridDbHandler->loadCellProperties(errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->meteoGrid()->createRasterGrid())
+    if (! meteoGridDbHandler->meteoGrid()->createRasterGrid())
         return false;
 
     if (! meteoGridDbHandler->updateMeteoGridDate(errorString))
@@ -1440,7 +1440,8 @@ bool Project::loadMeteoGridDB(QString xmlName)
 
 bool Project::newMeteoGridDB(QString xmlName)
 {
-    if (xmlName == "") return false;
+    if (xmlName == "")
+        return false;
 
     closeMeteoGridDB();
 
@@ -1453,24 +1454,37 @@ bool Project::newMeteoGridDB(QString xmlName)
     if (! meteoGridDbHandler->parseXMLGrid(xmlName, errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->newDatabase(errorString))
+    bool dbGridExists;
+    QString dbName = meteoGridDbHandler->connection().name;
+    if (! meteoGridDbHandler->checkExistDatabase(dbGridExists, errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->newCellProperties(errorString))
-        return false;
-
-    Crit3DMeteoGridStructure structure = this->meteoGridDbHandler->meteoGrid()->gridStructure();
-
-    if (! this->meteoGridDbHandler->writeCellProperties(structure, errorString))
-        return false;
-
-    if (! this->meteoGridDbHandler->meteoGrid()->createRasterGrid())
-        return false;
-
-    if (! meteoGridDbHandler->updateMeteoGridDate(errorString))
+    if (dbGridExists)
     {
-        logInfoGUI("Error in updateMeteoGridDate: " + errorString);
+        QMessageBox::StandardButton reply = QMessageBox::warning(nullptr, "WARNING",
+                                    "Database " + dbName + " will be deleted, are you sure?",
+                                    QMessageBox::Yes | QMessageBox::No,
+                                    QMessageBox::No);
+
+        if (reply != QMessageBox::Yes)
+            return false;
     }
+
+    if (! meteoGridDbHandler->newDatabase(errorString))
+        return false;
+
+    if (! meteoGridDbHandler->newCellProperties(errorString))
+        return false;
+
+    Crit3DMeteoGridStructure structure = meteoGridDbHandler->meteoGrid()->gridStructure();
+
+    if (! meteoGridDbHandler->writeCellProperties(structure, errorString))
+        return false;
+
+    if (! meteoGridDbHandler->meteoGrid()->createRasterGrid())
+        return false;
+
+    meteoGridDbHandler->updateMeteoGridDate(errorString);
 
     if (loadGridDataAtStart || ! meteoPointsLoaded)
         setCurrentDate(meteoGridDbHandler->lastDate());
@@ -4649,7 +4663,7 @@ void Project::showMeteoWidgetGrid(const std::string &idCell, const std::string &
 
     QDate firstDate = meteoGridDbHandler->firstDate();
     QDate lastDate = meteoGridDbHandler->lastDate();
-    QDate firstMonthlyDate = meteoGridDbHandler->getFirstMonthlytDate();
+    QDate firstMonthlyDate = meteoGridDbHandler->getFirstMonthlyDate();
     QDate lastMonthlyDate = meteoGridDbHandler->getLastMonthlyDate();
 
     QDateTime firstDateTime, lastDateTime;
