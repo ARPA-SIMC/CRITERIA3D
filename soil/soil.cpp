@@ -1109,7 +1109,7 @@ namespace soil
         if (isEqual(horizonPtr->bulkDensity, NODATA) || isEqual(horizonPtr->coarseFragments, NODATA))
             return NODATA;
 
-        const double volWaterContent = getVolumetricWaterContent();        // [m3 m-3] of fine earth
+        const double volWaterContent = getVolumetricWaterContent();        // [m3 m-3]
         if (isEqual(volWaterContent, NODATA))
             return NODATA;
 
