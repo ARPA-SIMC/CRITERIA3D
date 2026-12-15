@@ -1129,12 +1129,15 @@ namespace soil
      * with tension cutoff on frictional resistance
      * \param slope         [-] rise / run
      * \param rootCohesion  [kPa]
-     * \param verticalStress [kPa] total vertical stress at layer center (sum of layers above)
+     * \param verticalStress [kPa] total vertical stress at layer bottom (sum of layers above + current layer)
      * \return factor of safety FoS [-] (FoS < 1: unstable), NODATA if input is missing
      */
     double Crit1DLayer::computeSlopeStability(double slope, double rootCohesion, double verticalStress) const
     {
         if (horizonPtr == nullptr || depth <= 0.0)
+            return NODATA;
+
+        if (isEqual(waterPotential, NODATA))
             return NODATA;
 
         if (isEqual(horizonPtr->frictionAngle, NODATA) ||
@@ -1146,7 +1149,9 @@ namespace soil
 
         const double frictionAngle = horizonPtr->frictionAngle * DEG_TO_RAD;        // [rad]
 
-        const double tanAngle = std::max(slope, EPSILON);                           // [-] tab(beta)
+        // maximum: 88 degrees
+        const double tanAngle = std::clamp(slope, EPSILON, tan(88. * DEG_TO_RAD));  // [-] tan(beta)
+
         const double sin2Angle = 2. * tanAngle / (1. + tanAngle * tanAngle);        // [-] sin(2*beta)
         const double tanFrictionAngle = tan(frictionAngle);                         // [-]
 
@@ -1155,24 +1160,24 @@ namespace soil
         // suction stress [kPa]
         // water potential [kPa] is saved after soilFluxes computation (positive: unsaturated)
         double suctionStress = 0.0;
-        if (! isEqual(waterPotential, NODATA))
+
+        if (waterPotential > 0.0)
         {
-            if (waterPotential > 0.0)
-            {
-                const double degreeOfSaturation = getDegreeOfSaturation();
-                if (isEqual(degreeOfSaturation, NODATA))
-                    return NODATA;
-                suctionStress = -waterPotential * degreeOfSaturation;               // suction (Lu & Godt)
-            }
-            else
-                suctionStress = -waterPotential;                                    // positive pore pressure
+            const double degreeOfSaturation = getDegreeOfSaturation();
+            if (isEqual(degreeOfSaturation, NODATA))
+                return NODATA;
+            suctionStress = -waterPotential * degreeOfSaturation;               // suction (Lu & Godt)
+        }
+        else
+        {
+            suctionStress = -waterPotential;                                    // positive pore pressure
         }
 
         const double cohesionEffect = 2 * (horizonPtr->effectiveCohesion + rootCohesion)
                                       / (verticalStress * sin2Angle);
 
-        const double suctionEffect = suctionStress * (tanAngle + 1 / tanAngle) * tanFrictionAngle
-                                     / verticalStress;
+        const double suctionEffect = 2 * suctionStress * tanFrictionAngle
+                                     / (verticalStress * sin2Angle);
 
         // factor of safety (with tension cutoff on frictional resistance)
         return cohesionEffect + std::max(0.0, frictionEffect - suctionEffect);      // [-]
