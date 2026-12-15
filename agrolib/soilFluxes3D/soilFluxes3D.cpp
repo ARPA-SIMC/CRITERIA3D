@@ -1111,7 +1111,7 @@ namespace soilFluxes3D::v2
      */
     double getNodeMatricPotential(SF3Duint_t nodeIndex)
     {
-        if(!nodeGrid.isInitialized)
+        if(! nodeGrid.isInitialized)
             return getDoubleErrorValue(SF3Derror_t::MemoryError);
 
         if(nodeIndex >= nodeGrid.nrNodes)
