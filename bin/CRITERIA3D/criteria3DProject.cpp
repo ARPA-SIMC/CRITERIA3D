@@ -1066,76 +1066,76 @@ void Crit3DProject::assignPrecipitation()
 
 /*!
  * \brief computeSoilCracking
- * Water seeping into soil cracks
- * preferential flow determined by the texture and soil dryness
- * \param precipitation [mm]
+ * Preferential infiltration of precipitation into shrinkage cracks of dry clay soils.
+ * Active only if the topsoil horizons (down to MAX_CRACKING_DEPTH) have clay >= MIN_CLAY_FRACTION
+ * over a thickness >= MIN_FINE_LAYER_DEPTH, and the average relative dryness
+ * (thetaFC - theta) / (thetaFC - thetaWP) exceeds MIN_DRYNESS. Wet bottom layers are excluded.
+ * The infiltrated fraction grows linearly up to MAX_DRYNESS; layers are filled from the bottom up,
+ * each up to its crack volume K_SHRINK * dryness * (thetaFC - thetaWP), adding the water to waterSinkSource
+ * [m3 s-1] over an hourly time step. At least surfacePond always remains on the surface.
+ * \param row, col          cell position
+ * \param precipitation     hourly precipitation [mm]
  * \return residual surface water after infiltration into soil cracks [mm]
  */
 float Crit3DProject::computeSoilCracking(int row, int col, float precipitation)
 {
     const double MAX_CRACKING_DEPTH = 0.6;              // [m]
     const double MIN_FINE_LAYER_DEPTH = 0.2;            // [m]
-    const double MIN_VOID_VOLUME = 0.15;                // [m3 m-3]
-    const double MAX_VOID_VOLUME = 0.20;                // [m3 m-3]
-    const double MIN_FINE_FRACTION = 0.5;               // [m3 m-3]
-    const double MAX_STORAGE = 0.05;                    // [m3 m-3]
+    const double MIN_CLAY_FRACTION = 0.30;              // [-] clay content of the fine earth
+    const double MIN_DRYNESS = 0.3;                     // [-] cracks start to open
+    const double MAX_DRYNESS = 0.7;                     // [-] cracks fully open
+    const double K_SHRINK = 0.5;                        // [-] crack volume per unit of water lost below FC (must be <= 1)
 
     // check soil
     const int soilIndex = getSoilIndex(row, col);
     if (soilIndex == NODATA)
         return precipitation;
 
+    const soil::Crit3DSoil& soil = soilList[soilIndex];
+    const long indexFlag = long(indexMap.at(0).header.flag);
+
     // check surface
     const long surfaceNodeIndex = indexMap.at(0).value[row][col];
-    if (surfaceNodeIndex == NODATA)
+    if (surfaceNodeIndex == indexFlag)
         return precipitation;
 
-    // check pond
+    // check pond [mm]
     const double minimumPond = getCriteria3DVar(surfacePond, surfaceNodeIndex);     // [mm]
     if (precipitation <= minimumPond)
         return precipitation;
 
     // check soil depth
-    const double soilDepth = std::min(computationSoilDepth, soilList[soilIndex].totalDepth);
-    if (soilDepth <= MIN_FINE_LAYER_DEPTH)
+    const double soilDepth = std::min(computationSoilDepth, soil.totalDepth);
+    if (soilDepth < MIN_FINE_LAYER_DEPTH)
         return precipitation;
 
-    // check fine fraction (clay)
-    int lastFineHorizon = NODATA;
-    double maxDepth = std::min(soilDepth, MAX_CRACKING_DEPTH);   // [m]
+    // check clay content (contiguous horizons from the surface)
+    double maxDepth = std::min(soilDepth, MAX_CRACKING_DEPTH);                     // [m]
 
-    int h = 0;
-    while (h < soilList[soilIndex].nrHorizons()
-           && soilList[soilIndex].horizon[h].upperDepth < maxDepth)
+    int lastClayHorizon = NODATA;
+    for (int h = 0; h < soil.nrHorizons()
+                    && soil.horizon[h].upperDepth < maxDepth; ++h)
     {
-        const soil::Crit3DHorizon& horizon = soilList[soilIndex].horizon[h];
-
-        const double fineFraction = (horizon.texture.clay + horizon.texture.silt * 0.5) / 100
-                              * (1 - horizon.coarseFragments) * (1 - horizon.organicMatter);
-
-        if (fineFraction < MIN_FINE_FRACTION)
+        if (soil.horizon[h].texture.clay / 100. < MIN_CLAY_FRACTION)
             break;
 
-        lastFineHorizon = h;
-        ++h;
+        lastClayHorizon = h;
     }
 
-    if (lastFineHorizon == NODATA)
+    if (lastClayHorizon == NODATA)
         return precipitation;
 
-    maxDepth = std::min(soilList[soilIndex].horizon[lastFineHorizon].lowerDepth, MAX_CRACKING_DEPTH);
-    maxDepth = std::min(maxDepth, computationSoilDepth);
+    maxDepth = std::min(soil.horizon[lastClayHorizon].lowerDepth, maxDepth);
 
     // clay horizon is too thin
-    if (maxDepth < MIN_FINE_LAYER_DEPTH)
+    if (maxDepth < MIN_FINE_LAYER_DEPTH - EPSILON)
         return precipitation;
 
-    const int indexFlag = int(indexMap.at(0).header.flag);
-
-    // compute void volume for each soil layer
-    std::vector<double> voidVolumeList(nrLayers, 0.0);
-    double crackDepth = 0.0;                            // [m]
-    double voidsVolumeSum = 0;                          // [m3 m-3]
+    // compute dryness and crack volume for each soil layer
+    std::vector<double> crackVolumeList(nrLayers, 0.0);         // [m3 m-3]
+    std::vector<double> drynessList(nrLayers, 0.0);             // [-]
+    double crackDepth = 0.0;                                    // [m]
+    double drynessSum = 0.0;                                    // [m]
 
     // start from first subsurface layer
     unsigned int layerIndex = 1;
@@ -1145,38 +1145,56 @@ float Crit3DProject::computeSoilCracking(int row, int col, float precipitation)
         if (nodeIndex == indexFlag)
             break;
 
-        // already account soilFraction
-        const double VWC = getCriteria3DVar(volumetricWaterContent, nodeIndex);                 // [m3 m-3]
-        const double maxVWC = getCriteria3DVar(maxVolumetricWaterContent, nodeIndex);           // [m3 m-3]
+        const int h = soil::getHorizonIndex(soil, layerDepth[layerIndex]);
+        if (h == NODATA)
+            break;
 
-        const double currentVoidVolume = std::max(0.0, maxVWC - VWC);                           // [m3 m-3]
-        voidVolumeList[layerIndex] = currentVoidVolume;                                         // [m3 m-3]
-        voidsVolumeSum += voidVolumeList[layerIndex] * layerThickness[layerIndex];
+        const soil::Crit3DHorizon& horizon = soil.horizon[h];
 
+        // bulk water content
+        const double theta = getCriteria3DVar(volumetricWaterContent, nodeIndex);           // [m3 m-3]
+        const double thetaFC = horizon.waterContentFC;                                      // [m3 m-3]
+        const double thetaWP = horizon.waterContentWP;                                      // [m3 m-3]
+        if (thetaFC <= thetaWP)
+            break;
+
+        // relative dryness: 0 = field capacity or wetter, 1 = wilting point or drier
+        const double dryness = std::clamp((thetaFC - theta) / (thetaFC - thetaWP), 0.0, 1.0);
+
+        // crack volume of the bulk
+        crackVolumeList[layerIndex] = K_SHRINK * dryness * (thetaFC - thetaWP);             // [m3 m-3]
+        drynessList[layerIndex] = dryness;
+
+        drynessSum += dryness * layerThickness[layerIndex];
         crackDepth += layerThickness[layerIndex];
         ++layerIndex;
     }
 
-    if (crackDepth == 0.0)
+    // excludes wet layers at the bottom of the crack
+    int lastLayer = int(layerIndex) - 1;
+    while (lastLayer > 0 && drynessList[lastLayer] < (MIN_DRYNESS * 0.5))
+    {
+        crackDepth -= layerThickness[lastLayer];
+        drynessSum -= drynessList[lastLayer] * layerThickness[lastLayer];
+        --lastLayer;
+    }
+
+    if (crackDepth < MIN_FINE_LAYER_DEPTH - EPSILON)
         return precipitation;
 
-    const double avgVoidVolume = voidsVolumeSum / crackDepth;            // [m3 m-3]
-    if (avgVoidVolume <= MIN_VOID_VOLUME)
-        return precipitation;
-
-    const int lastLayer = getSoilLayerIndex(maxDepth);
-    if (lastLayer == NODATA)
+    const double avgDryness = drynessSum / crackDepth;                  // [-]
+    if (avgDryness <= MIN_DRYNESS)
         return precipitation;
 
     // THERE IS A SOIL CRACK
-    const double crackRatio = std::clamp((avgVoidVolume - MIN_VOID_VOLUME) /
-                                         (MAX_VOID_VOLUME - MIN_VOID_VOLUME), 0.0, 1.0);
+    const double crackRatio = std::clamp((avgDryness - MIN_DRYNESS) /
+                                         (MAX_DRYNESS - MIN_DRYNESS), 0.0, 1.0);
 
     const double maxInfiltration = precipitation * crackRatio;                              // [mm]
     const double surfaceWater = std::max(precipitation - maxInfiltration, minimumPond);     // [mm]
     const double potentialInfiltration = std::max(0.0, precipitation - surfaceWater);       // [mm]
 
-    const double area = DEM.header.cellSize * DEM.header.cellSize;                        // [m2]
+    const double area = DEM.header.cellSize * DEM.header.cellSize;                          // [m2]
 
     double residualDownWater = potentialInfiltration;
 
@@ -1187,23 +1205,18 @@ float Crit3DProject::computeSoilCracking(int row, int col, float precipitation)
             break;
 
         const long nodeIndex = indexMap.at(l).value[row][col];
-        if (nodeIndex != indexFlag)
+        const double layerThick_mm = layerThickness[l] * 1000;          // [mm]
+
+        double layerWater = layerThick_mm * crackVolumeList[l];         // [mm]
+        layerWater = std::min(layerWater, residualDownWater);
+
+        const double flow = area * (layerWater / 1000.);                // [m3]
+        const double flowRate = flow / 3600.;                           // [m3 s-1]
+
+        if (flowRate > 0.0)
         {
-            const double layerThick_mm = layerThickness[l] * 1000;  // [mm]
-
-            const double storage = std::min(voidVolumeList[l], MAX_STORAGE);
-
-            double layerWater = layerThick_mm * storage;            // [mm]
-            layerWater = std::min(layerWater, residualDownWater);
-
-            const double flow = area * (layerWater / 1000.);        // [m3]
-            const double flowRate = flow / 3600.;                   // [m3 s-1]
-
-            if (flowRate > 0.0)
-            {
-                waterSinkSource[nodeIndex] += flowRate;             // [m3 s-1]
-                residualDownWater -= layerWater;                    // [mm]
-            }
+            waterSinkSource[nodeIndex] += flowRate;                     // [m3 s-1]
+            residualDownWater -= layerWater;                            // [mm]
         }
     }
 

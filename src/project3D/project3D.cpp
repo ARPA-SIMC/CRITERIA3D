@@ -2212,7 +2212,7 @@ bool Project3D::computeAvgDegreeOfSaturation(gis::Crit3DRasterGrid &outputRaster
 bool Project3D::computeMinimumFoS(gis::Crit3DRasterGrid &outputRaster)
 {
     outputRaster.initializeGrid(indexMap.at(0).header);
-    const double MINIMUM_DEPTH = 0.15;                          // [m]
+    const double MINIMUM_DEPTH = 0.10;                          // [m]
 
     int firstLayer = 1;
     while(firstLayer < (int)layerDepth.size() && layerDepth[firstLayer] < MINIMUM_DEPTH )
@@ -2882,6 +2882,7 @@ double getCriteria3DVar(criteria3DVariable variable, long nodeIndex)
     switch (variable)
     {
     case volumetricWaterContent:
+        // [m] surface water level; [m3 m-3] sub-surface volumetric water content
         crit3dVar = soilFluxes3D::getNodeWaterContent(nodeIndex);
         break;
     case minVolumetricWaterContent:
@@ -2894,29 +2895,29 @@ double getCriteria3DVar(criteria3DVariable variable, long nodeIndex)
         crit3dVar = soilFluxes3D::getNodeAvailableWaterContent(nodeIndex);
         break;
     case waterTotalPotential:
-        crit3dVar = soilFluxes3D::getNodeTotalPotential(nodeIndex);
+        crit3dVar = soilFluxes3D::getNodeTotalPotential(nodeIndex);                 // [m]
         break;
     case waterMatricPotential:
-        crit3dVar = soilFluxes3D::getNodeMatricPotential(nodeIndex);
+        crit3dVar = soilFluxes3D::getNodeMatricPotential(nodeIndex);                // [m]
         break;
     case degreeOfSaturation:
-        crit3dVar = soilFluxes3D::getNodeDegreeOfSaturation(nodeIndex);
+        crit3dVar = soilFluxes3D::getNodeDegreeOfSaturation(nodeIndex);             // [m3 m-3]
         break;
     case waterInflow:
-        crit3dVar = soilFluxes3D::getNodeSumLateralWaterFlowIn(nodeIndex) * 1000;
+        crit3dVar = soilFluxes3D::getNodeSumLateralWaterFlowIn(nodeIndex) * 1000;   // [mm]
         break;
     case waterOutflow:
-        crit3dVar = soilFluxes3D::getNodeSumLateralWaterFlowOut(nodeIndex) * 1000;
+        crit3dVar = soilFluxes3D::getNodeSumLateralWaterFlowOut(nodeIndex) * 1000;  // [mm]
         break;
     case waterDeficit:
     {
         // TODO leggere horizon per field capacity
         double fieldCapacity = 3.0;
-        crit3dVar = soilFluxes3D::getNodeWaterDeficit(nodeIndex, fieldCapacity);
+        crit3dVar = soilFluxes3D::getNodeWaterDeficit(nodeIndex, fieldCapacity);    // [m3 m-3]
         break;
     }
     case surfacePond:
-        crit3dVar = soilFluxes3D::getNodePond(nodeIndex) * 1000;
+        crit3dVar = soilFluxes3D::getNodePond(nodeIndex) * 1000;                    // [mm]
         break;
     default:
         crit3dVar = MISSING_DATA_ERROR;
