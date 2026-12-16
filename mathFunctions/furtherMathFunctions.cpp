@@ -136,7 +136,7 @@ double lapseRatePiecewise_three(double x, std::vector <double>& par)
 {
     //xa (par[0],par[1]), xb-xa = par[2], par[3] is the slope of the middle piece,
     //par[4] the slope of the first and last piece
-    par[2] = MAXVALUE(10, par[2]);
+    par[2] = std::max(10., par[2]);
     double xb = par[2]+par[0];
 
     if (x < par[0])
@@ -156,7 +156,7 @@ double lapseRatePiecewise_three_free(double x, std::vector <double>& par)
     // "y = mx + q" piecewise function;
 
     double xb;
-    par[2] = MAXVALUE(10, par[2]);
+    par[2] = std::max(10., par[2]);
     // par[2] means the delta between the two quotes. It must be positive.
     xb = par[0]+par[2];
     if (x < par[0])
@@ -179,15 +179,17 @@ double lapseRatePiecewise_three_free(double x, std::vector <double>& par)
     }
 }
 
-double functionSum(std::vector<std::function<double(double, std::vector<double>&)>>& functions, std::vector<double>& x, std::vector <std::vector <double>>& par)
+double functionSum(const std::vector<std::function<double(double, std::vector<double>&)>>& functions,
+                   const std::vector<double>& x, std::vector <std::vector <double>>& par)
 {
     double result = 0.0;
     int counter = 0;
     for (const auto& function : functions)
     {
-        result += function(x[counter],par[counter]);
+        result += function(x[counter], par[counter]);
         counter++;
     }
+
     return result;
 }
 
@@ -223,7 +225,7 @@ float gaussianFunction(TfunctionInput fInput)
 
 float gaussianFunction(float x, float mean, float devStd)
 {
-    double devStd_d = MAXVALUE(double(devStd), 0.00001);
+    double devStd_d = std::max(double(devStd), 0.00001);
     double ratio = double(x - mean) / devStd_d;
     double y = 1 / (devStd_d * sqrt(2*PI)) * exp(-0.5*(ratio * ratio));
     return float(y);
@@ -937,32 +939,53 @@ namespace interpolation
     double modifiedVanGenuchten(double psi, double *parameters, bool isRestricted)
     {
         psi = fabs(psi);
-        double thetaS, thetaR, he;
-        double alpha, n, m;
 
-        thetaS = parameters[0];         // water content at saturation [m3 m-3]
-        thetaR = parameters[1];         // water content residual [m3 m-3]
-        he = parameters[2];             // air entry [kPa]
+        const double thetaS = parameters[0];         // water content at saturation [m3 m-3]
+        const double thetaR = parameters[1];         // water content residual [m3 m-3]
+        const double he = parameters[2];             // air entry [kPa]
 
-        if (psi <= he) return thetaS;
+        if (psi <= he)
+            return thetaS;
 
-        alpha = parameters[3];          // Van Genuchten curve parameter [kPa-1]
-        n = parameters[4];              // Van Genuchten curve parameter [-]
+        const double alpha = parameters[3];          // Van Genuchten curve parameter [kPa-1]
+        const double n = parameters[4];              // Van Genuchten curve parameter [-]
+        double m;
         if (isRestricted) {
-            m = 1 - 1/n;                // Van Genuchten curve parameter (restricted: 1-1/n) [-]
+            m = 1 - 1/n;                            // Van Genuchten curve parameter (restricted: 1-1/n) [-]
         }
         else {
             m = parameters[5];
         }
 
         // reduction factor for modified VG (Ippisch, 2006) [-]
-        double sc = pow(1 + pow(alpha * he, n), -m);
+        const double sc = pow(1 + pow(alpha * he, n), -m);
 
         // degree of saturation [-]
-        double Se = pow(1 + pow(alpha * psi, n), -m) / sc;
+        const double Se = pow(1 + pow(alpha * psi, n), -m) / sc;
 
         // volumetric water content [m3 m-3]
         return Se * (thetaS - thetaR) + thetaR;
+    }
+
+
+    // integral of y^(p-1) * (1-y)^(-1/n) from 0 to Y, for Y < 1
+    // substitution t = y^p removes the singularity in y = 0 (Simpson rule)
+    double mualemIntegral(double Y, double p, double n)
+    {
+        constexpr int N = 64;                       // even number of intervals
+        const double T = std::pow(Y, p);
+        const double h = T / N;
+
+        double sum = 0.;
+        for (int i = 0; i <= N; i++)
+        {
+            const double t = i * h;
+            const double f = std::pow(1. - std::pow(t, 1. / p), -1. / n);
+            const double w = (i == 0 || i == N) ? 1. : ((i % 2 == 1) ? 4. : 2.);
+            sum += w * f;
+        }
+
+        return sum * h / (3. * p);
     }
 
 
@@ -1437,7 +1460,7 @@ namespace interpolation
                                            std::vector <double>& parametersMin, std::vector <double>& parametersMax,
                                            std::vector <double>& parameters, std::vector <double>& parametersDelta,
                                            int maxIterationsNr, double myEpsilon, double deltaR2,
-                                           std::vector <double>& x ,std::vector<double>& y,
+                                           std::vector<double> &x , std::vector<double> &y,
                                            std::vector<std::vector<double>> firstGuessCombinations)
     {
         int nrData = int(y.size());
@@ -1534,12 +1557,11 @@ namespace interpolation
     /*! bestFittingMarquardt for linear proxies (all but elevation proxy)
      *  with WEIGHTS (all multiple detrending options)
      */
-    int bestFittingMarquardt_nDimension(double (*func)(std::vector<std::function<double(double, std::vector<double>&)>>&, std::vector<double>& , std::vector <std::vector <double>>&),
-                                        std::vector<std::function<double(double, std::vector<double>&)>>& myFunc,
+    int bestFittingMarquardt_nDimension(FunctionSumPtr func, FittingFunctionList &myFunc,
                                         std::vector <std::vector <double>>& parametersMin, std::vector <std::vector <double>>& parametersMax,
                                         std::vector <std::vector <double>>& parameters, std::vector <std::vector <double>>& parametersDelta,
                                         int maxIterationsNr, double myEpsilon,
-                                        std::vector <std::vector <double>>& x ,std::vector<double>& y,
+                                        std::vector <std::vector <double>>& x , std::vector<double>& y,
                                         std::vector<double>& weights)
     {
         int nrData = int(y.size());
@@ -1561,7 +1583,7 @@ namespace interpolation
                 correspondenceTag[0][counterTag] = i;
                 correspondenceTag[1][counterTag] = j;
                 counterTag++;
-                parametersDelta[i][j] = MAXVALUE(parametersDelta[i][j], EPSILON);
+                parametersDelta[i][j] = std::max(parametersDelta[i][j], EPSILON);
             }
             bestParameters[i].resize(nrParameters[i]) ;
         }
@@ -1570,7 +1592,7 @@ namespace interpolation
 
         fittingMarquardt_nDimension(func,myFunc,parametersMin, parametersMax,
                                               parameters, parametersDelta,correspondenceTag, maxIterationsNr,
-                                              myEpsilon, x, y, weights);
+                                    myEpsilon, x, y, weights);
 
         for (int i=0;i < nrData; i++)
         {
@@ -1585,12 +1607,11 @@ namespace interpolation
     /*! bestFittingMarquardt for linear proxies (all but elevation proxy)
      *  with NO weights (currently unused)
      */
-    int bestFittingMarquardt_nDimension(double (*func)(std::vector<std::function<double(double, std::vector<double>&)>>&, std::vector<double>& , std::vector <std::vector <double>>&),
-                                        std::vector<std::function<double(double, std::vector<double>&)>>& myFunc,
+    int bestFittingMarquardt_nDimension(FunctionSumPtr func, FittingFunctionList &myFunc,
                                         std::vector <std::vector <double>>& parametersMin, std::vector <std::vector <double>>& parametersMax,
                                         std::vector <std::vector <double>>& parameters, std::vector <std::vector <double>>& parametersDelta,
                                         int maxIterationsNr, double myEpsilon,
-                                        std::vector <std::vector <double>>& x ,std::vector<double>& y)
+                                        std::vector <std::vector <double>>& x , std::vector<double>& y)
     {
         //int nrData = int(y.size());
         std::vector <int> nrParameters(parameters.size());
@@ -1611,7 +1632,7 @@ namespace interpolation
                 correspondenceTag[0][counterTag] = i;
                 correspondenceTag[1][counterTag] = j;
                 counterTag++;
-                parametersDelta[i][j] = MAXVALUE(parametersDelta[i][j], EPSILON);
+                parametersDelta[i][j] = std::max(parametersDelta[i][j], EPSILON);
             }
             bestParameters[i].resize(nrParameters[i]) ;
         }
@@ -1619,7 +1640,7 @@ namespace interpolation
         //double R2;
         //std::vector<double> ySim(nrData);
 
-        fittingMarquardt_nDimension(func,myFunc,parametersMin, parametersMax,
+        fittingMarquardt_nDimension(func, myFunc, parametersMin, parametersMax,
                                     parameters, parametersDelta,correspondenceTag, maxIterationsNr,
                                     myEpsilon, x, y);
 
@@ -1641,13 +1662,12 @@ namespace interpolation
     /*! fittingMarquardt called in bestFittingMarquardt
      *  with least squares function. currently unused
      */
-    bool fittingMarquardt_nDimension_withSquares(double (*func)(std::vector<std::function<double(double, std::vector<double>&)>>&, std::vector<double>& , std::vector <std::vector <double>>&),
-                                     std::vector<std::function<double (double, std::vector<double> &)> >& myFunc,
-                                     std::vector<std::vector<double> > &parametersMin, std::vector<std::vector<double> > &parametersMax,
-                                     std::vector<std::vector<double> > &parameters, std::vector<std::vector<double> > &parametersDelta, std::vector<std::vector<int> > &correspondenceParametersTag,
-                                     int maxIterationsNr, double myEpsilon,
-                                     std::vector <std::vector <double>>& x, std::vector<double>& y,
-                                     std::vector<double>& weights)
+    bool fittingMarquardt_nDimension_withSquares(FunctionSumPtr func, FittingFunctionList &myFunc,
+                                                 std::vector<std::vector<double> > &parametersMin, std::vector<std::vector<double> > &parametersMax,
+                                                 std::vector<std::vector<double> > &parameters, std::vector<std::vector<double> > &parametersDelta, std::vector<std::vector<int> > &correspondenceParametersTag,
+                                                 int maxIterationsNr, double myEpsilon,
+                                                 std::vector <std::vector <double>>& x, std::vector<double>& y,
+                                                 std::vector<double>& weights)
     {
         int i,j;
         int nrPredictors = int(parameters.size());
@@ -1677,7 +1697,7 @@ namespace interpolation
         do
         {
 
-            leastSquares_nDimension(func,myFunc, parameters, parametersDelta,correspondenceParametersTag, x, y,
+            leastSquares_nDimension(func, myFunc, parameters, parametersDelta,correspondenceParametersTag, x, y,
                                     lambda, paramChange, weights);
 
             // change parameters
@@ -1739,8 +1759,7 @@ namespace interpolation
      * fittingMarquardt called in bestFittingMarquardt for linear proxies (all but elevation proxy)
      * with WEIGHTS (all multiple detrending options)
      */
-    bool fittingMarquardt_nDimension(double (*func)(std::vector<std::function<double(double, std::vector<double>&)>>&, std::vector<double>& , std::vector <std::vector <double>>&),
-                                     std::vector<std::function<double (double, std::vector<double> &)> >& myFunc,
+    bool fittingMarquardt_nDimension(FunctionSumPtr func, FittingFunctionList &myFunc,
                                      std::vector<std::vector<double> > &parametersMin, std::vector<std::vector<double> > &parametersMax,
                                      std::vector<std::vector<double> > &parameters, std::vector<std::vector<double> > &parametersDelta, std::vector<std::vector<int> > &correspondenceParametersTag,
                                      int maxIterationsNr, double myEpsilon,
@@ -2285,14 +2304,13 @@ namespace interpolation
     }
 
 
-    //fittingMarquardt called in bestFittingMarquardt for linear proxies (all but elevation proxy), with NO weights (currently unused)
-
-    bool fittingMarquardt_nDimension(double (*func)(std::vector<std::function<double(double, std::vector<double>&)>>&, std::vector<double>& , std::vector <std::vector <double>>&),
-                                               std::vector<std::function<double (double, std::vector<double> &)> >& myFunc,
-                                               std::vector<std::vector<double> > &parametersMin, std::vector<std::vector<double> > &parametersMax,
-                                               std::vector<std::vector<double> > &parameters, std::vector<std::vector<double> > &parametersDelta, std::vector<std::vector<int> > &correspondenceParametersTag,
-                                               int maxIterationsNr, double myEpsilon,
-                                               std::vector <std::vector <double>>& x, std::vector<double>& y)
+    // fittingMarquardt called in bestFittingMarquardt for linear proxies (all but elevation proxy),
+    // with NO weights (currently unused)
+    bool fittingMarquardt_nDimension(FunctionSumPtr func, FittingFunctionList &myFunc,
+                                     std::vector<std::vector<double> > &parametersMin, std::vector<std::vector<double> > &parametersMax,
+                                     std::vector<std::vector<double> > &parameters, std::vector<std::vector<double> > &parametersDelta, std::vector<std::vector<int> > &correspondenceParametersTag,
+                                     int maxIterationsNr, double myEpsilon,
+                                     std::vector <std::vector <double>> &x, std::vector<double> &y)
     {
         int i;
         int nrPredictors = 0;
@@ -2315,7 +2333,7 @@ namespace interpolation
             lambda[i].resize(nrParameters[i],0.01);
         }
 
-        mySSE = normGeneric_nDimension(func,myFunc, parameters, x, y);
+        mySSE = normGeneric_nDimension(func, myFunc, parameters, x, y);
 
         int iterationNr = 0;
         do
@@ -2486,13 +2504,11 @@ namespace interpolation
     }
 
 
-    //original leastSquares, with normalization, currently unused
-
-    void leastSquares_nDimension_withNormalization(double (*func)(std::vector<std::function<double (double, std::vector<double> &)> > &, std::vector<double> &, std::vector <std::vector <double>>&),
-                                 std::vector<std::function<double (double, std::vector<double> &)> > myFunc,
-                                 std::vector <std::vector <double>>& parameters, std::vector <std::vector <double>>& parametersDelta, std::vector <std::vector <int>>& correspondenceParametersTag,
-                                 std::vector <std::vector <double>>& x, std::vector<double>& y, std::vector <std::vector <double>>& lambda,
-                                 std::vector <std::vector <double>>& parametersChange, std::vector<double>& weights)
+    // original leastSquares, with normalization, currently unused
+    void leastSquares_nDimension_withNormalization(FunctionSumPtr func, FittingFunctionList &myFunc,
+                                                   std::vector <std::vector <double>>& parameters, std::vector <std::vector <double>>& parametersDelta, std::vector <std::vector <int>>& correspondenceParametersTag,
+                                                   std::vector <std::vector <double>>& x, std::vector<double>& y, std::vector <std::vector <double>>& lambda,
+                                                   std::vector <std::vector <double>>& parametersChange, std::vector<double>& weights)
     {
         int i,j,k;
         double pivot, mult, top;
@@ -2630,10 +2646,9 @@ namespace interpolation
 
     }
 
-    //leastSquares function without normalization, currently unused
 
-    void leastSquares_nDimension(double (*func)(std::vector<std::function<double (double, std::vector<double> &)> > &, std::vector<double> &, std::vector <std::vector <double>>&),
-                                 std::vector<std::function<double (double, std::vector<double> &)> > myFunc,
+    //leastSquares function without normalization, currently unused
+    void leastSquares_nDimension(FunctionSumPtr func, FittingFunctionList &myFunc,
                                  std::vector <std::vector <double>>& parameters, std::vector <std::vector <double>>& parametersDelta, std::vector <std::vector <int>>& correspondenceParametersTag,
                                  std::vector <std::vector <double>>& x, std::vector<double>& y, std::vector <std::vector <double>>& lambda,
                                  std::vector <std::vector <double>>& parametersChange, std::vector<double>& weights)
@@ -2772,11 +2787,9 @@ namespace interpolation
     }
 
 
-
-    double normGeneric_nDimension(double (*func)(std::vector<std::function<double(double, std::vector<double>&)>>&, std::vector<double>&, std::vector <std::vector <double>>&),
-                                  std::vector<std::function<double (double, std::vector <double>&)>> myFunc,
-                                  std::vector <std::vector <double>> &parameters,std::vector <std::vector <double>>& x,
-                                  std::vector<double>& y, std::vector<double>& weights)
+    double normGeneric_nDimension(FunctionSumPtr func, FittingFunctionList &myFunc,
+                                  std::vector <std::vector <double>> &parameters, std::vector <std::vector <double>>& x,
+                                  std::vector<double> &y, std::vector<double> &weights)
     {
         double error;
         double norm = 0;
@@ -2788,10 +2801,11 @@ namespace interpolation
         }
         return norm;
     }
-    double normGeneric_nDimension(double (*func)(std::vector<std::function<double(double, std::vector<double>&)>>&, std::vector<double>&, std::vector <std::vector <double>>&),
-                                  std::vector<std::function<double (double, std::vector <double>&)>> myFunc,
-                                  std::vector <std::vector <double>> &parameters,std::vector <std::vector <double>>& x,
-                                  std::vector<double>& y)
+
+
+    double normGeneric_nDimension(FunctionSumPtr func, FittingFunctionList &myFunc,
+                                  std::vector <std::vector <double>> &parameters,
+                                  std::vector <std::vector <double>> &x, std::vector<double> &y)
     {
         double error;
         double norm = 0;

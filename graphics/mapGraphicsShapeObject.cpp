@@ -1,6 +1,9 @@
-#include "mapGraphicsShapeObject.h"
+#include <string>
+
 #include "commonConstants.h"
 #include "basicMath.h"
+#include "mapGraphicsShapeObject.h"
+#include "color.h"
 
 
 #define MAPBORDER 10
@@ -13,8 +16,6 @@ MapGraphicsShapeObject::MapGraphicsShapeObject(MapGraphicsView* _view, MapGraphi
     setFlag(MapGraphicsObject::ObjectIsMovable, false);
     setFlag(MapGraphicsObject::ObjectIsFocusable);
     view = _view;
-
-    colorScale = new Crit3DColorScale();
 
     geoMap = new gis::Crit3DGeoMap();
     shapePointer = nullptr;
@@ -153,7 +154,7 @@ void MapGraphicsShapeObject::drawShape(QPainter* myPainter)
 
         if (_isFill && values[i] != NODATA)
         {
-            Crit3DColor* myColor = colorScale->getColor(values[i]);
+            Crit3DColor* myColor = colorScale.getColor(values[i]);
             QColor color(myColor->red, myColor->green, myColor->blue);
             myPainter->setBrush(color);
 
@@ -273,7 +274,7 @@ bool MapGraphicsShapeObject::initializeUTM(Crit3DShapeHandler* shapePtr)
 
 
 // warning: call after initializeUTM
-void MapGraphicsShapeObject::setNumericValues(std::string fieldName)
+void MapGraphicsShapeObject::setNumericValues(const std::string &fieldName)
 {
     // set values
     float firstValue = NODATA;
@@ -286,14 +287,14 @@ void MapGraphicsShapeObject::setNumericValues(std::string fieldName)
     }
 
     // set min/max
-    colorScale->setRange(firstValue, firstValue);
+    colorScale.setRange(firstValue, firstValue);
     if (! isEqual(firstValue, NODATA))
     {
         for (unsigned int i = 0; i < _nrShapes; i++)
             if (! isEqual(values[i], NODATA))
             {
-                colorScale->setMinimum(MINVALUE(colorScale->minimum(), values[i]));
-                colorScale->setMaximum(MAXVALUE(colorScale->maximum(), values[i]));
+                colorScale.setMinimum(std::min(colorScale.minimum(), values[i]));
+                colorScale.setMaximum(std::max(colorScale.maximum(), values[i]));
             }
     }
 }
@@ -310,54 +311,79 @@ int MapGraphicsShapeObject::getCategoryIndex(std::string strValue)
 }
 
 
-// warning: call after initializeUTM
-void MapGraphicsShapeObject::setCategories(std::string fieldName)
+/**
+ * \brief setCategories
+ *  Fills categories with the sorted distinct values of fieldName
+ *  (numbers by value, then text case-insensitive) and sets each shape's
+ *  1-based category index in values (NODATA if empty).
+ */
+void MapGraphicsShapeObject::setCategories(const std::string& fieldName)
 {
-    // fill categories and set values(index of categories)
-    categories.clear();
+    // numbers sorted by value (before text), text sorted case-insensitively
+    auto categoryLess = [](const std::string& a, const std::string& b)
+    {
+        const QString qa = QString::fromStdString(a);
+        const QString qb = QString::fromStdString(b);
+
+        bool isNumA, isNumB;
+        const double na = qa.toDouble(&isNumA);
+        const double nb = qb.toDouble(&isNumB);
+
+        if (isNumA && isNumB)
+            return na < nb;
+        if (isNumA != isNumB)
+            return isNumA;
+
+        return QString::compare(qa, qb, Qt::CaseInsensitive) < 0;
+    };
+
+    std::map<std::string, int, decltype(categoryLess)> indexOf(categoryLess);
+    std::vector<std::string> strValues(_nrShapes);
+
+    // 1) read values and collect distinct categories (already sorted by the map)
     for (unsigned int i = 0; i < _nrShapes; i++)
     {
-        std::string strValue = shapePointer->getStringValue(signed(i), fieldName);
+        strValues[i] = shapePointer->getStringValue(signed(i), fieldName);
+        if (! strValues[i].empty())
+            indexOf.emplace(strValues[i], 0);
+    }
 
-        if (strValue != "")
-        {
-            int index = getCategoryIndex(strValue);
-            if (index != NODATA)
-            {
-                values[i] = index+1;
-            }
-            else
-            {
-                categories.push_back(strValue);
-                values[i] = categories.size();
-            }
-        }
-        else values[i] = NODATA;
+    // 2) assign 1-based indices in sorted order
+    categories.clear();
+    for (auto& entry : indexOf)
+    {
+        categories.push_back(entry.first);
+        entry.second = int(categories.size());
+    }
+
+    // 3) assign each shape the index of its category
+    for (unsigned int i = 0; i < _nrShapes; i++)
+    {
+        if (strValues[i].empty())
+            values[i] = NODATA;
+        else
+            values[i] = indexOf.at(strValues[i]);
     }
 
     // define min/max
-    if (! categories.empty())
-    {
-        colorScale->setRange(1, float(categories.size()));
-    }
+    if (categories.empty())
+        colorScale.setRange(NODATA, NODATA);
     else
-    {
-        colorScale->setRange(NODATA, NODATA);
-    }
+        colorScale.setRange(1, float(categories.size()));
 }
 
 
 void MapGraphicsShapeObject::setMapExtents()
 {
-    int widthPixels = view->width() - MAPBORDER*2;
-    int heightPixels = view->height() - MAPBORDER*2;
+    const int widthPixels = view->width() - MAPBORDER*2;
+    const int heightPixels = view->height() - MAPBORDER*2;
     QPointF botLeft = view->mapToScene(QPoint(0, heightPixels));
     QPointF topRight = view->mapToScene(QPoint(widthPixels, 0));
 
-    geoMap->bottomLeft.longitude = MAXVALUE(-180, botLeft.x());
-    geoMap->bottomLeft.latitude = MAXVALUE(-84, botLeft.y());
-    geoMap->topRight.longitude = MINVALUE(180, topRight.x());
-    geoMap->topRight.latitude = MINVALUE(84, topRight.y());
+    geoMap->bottomLeft.longitude = std::max(-180., botLeft.x());
+    geoMap->bottomLeft.latitude = std::max(-84., botLeft.y());
+    geoMap->topRight.longitude = std::min(180., topRight.x());
+    geoMap->topRight.latitude = std::min(84., topRight.y());
 }
 
 
@@ -376,5 +402,5 @@ void MapGraphicsShapeObject::clear()
 
     shapePointer = nullptr;
 
-    colorScale->setRange(NODATA, NODATA);
+    colorScale.setRange(NODATA, NODATA);
 }

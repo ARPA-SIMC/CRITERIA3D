@@ -1,22 +1,23 @@
 #ifdef CUDA_ENABLED
     #include "gpusolver.h"
 #endif
-#include "cpusolver.h"
 
+#include <cstring>
+#include <cmath>
+#include <cfloat>
+#include <vector>
+#include <algorithm>
 #include <cassert>
 
+#include "cpusolver.h"
 #include "water.h"
 #include "soilPhysics.h"
 #include "heat.h"
-#include "otherFunctions.h"
 
-// [m] 10 micrometres
+
+// [m] 0.01 mm
 #define EPSILON_METER 0.00001
 
-using namespace soilFluxes3D::v2;
-using namespace soilFluxes3D::v2::Soil;
-using namespace soilFluxes3D::v2::Math;
-using namespace soilFluxes3D::v2::Heat;
 
 namespace soilFluxes3D::v2
 {
@@ -26,6 +27,12 @@ namespace soilFluxes3D::v2
     extern __cudaMngd simulationFlags_t simulationFlags;
 }
 
+using namespace soilFluxes3D::v2;
+using namespace soilFluxes3D::v2::Soil;
+using namespace soilFluxes3D::v2::Math;
+using namespace soilFluxes3D::v2::Heat;
+
+
 namespace soilFluxes3D::v2::Water
 {
     /*!
@@ -34,7 +41,10 @@ namespace soilFluxes3D::v2::Water
      */
     SF3Derror_t initializeWaterBalance()
     {
-        double currentWC = computeTotalWaterContent();
+        if(!nodeGrid.isInitialized)
+            return SF3Derror_t::MemoryError;
+
+        const double currentWC = computeTotalWaterContent();
         balanceDataWholePeriod.waterStorage = currentWC;
         balanceDataCurrentPeriod.waterStorage = currentWC;
         balanceDataCurrentTimeStep.waterStorage = currentWC;
@@ -50,9 +60,6 @@ namespace soilFluxes3D::v2::Water
 
         balanceDataCurrentTimeStep.waterMBE = 0.;
         balanceDataWholePeriod.waterMBE = 0.;
-
-        if(!nodeGrid.isInitialized)
-            return SF3Derror_t::MemoryError;
 
         //Reset link water flows
         for (u8_t linkIndex = 0; linkIndex < maxTotalLink; ++linkIndex)
@@ -86,6 +93,11 @@ namespace soilFluxes3D::v2::Water
             else
             {
                 theta = computeNodeTheta(idx);
+                if(simulationFlags.computeHeat && simulationFlags.computeHeatVapor)
+                {
+                    const double h = nodeGrid.waterData.pressureHead[idx] - nodeGrid.z[idx];
+                    theta += computeNodeVaporThetaV(idx, h, getNodeMeanTemperature(idx));
+                }
             }
             sum += theta * nodeGrid.size[idx];
         }
@@ -99,27 +111,26 @@ namespace soilFluxes3D::v2::Water
      */
     void computeCurrentMassBalance(double deltaT)
     {
-        // debug
-        balanceData_t currentBalance;
+        balanceData_t currentBalance = balanceDataCurrentTimeStep;
 
         // [m3]
         currentBalance.waterStorage = computeTotalWaterContent();
         // [m3]
-        double deltaStorage = currentBalance.waterStorage - balanceDataPreviousTimeStep.waterStorage;
+        const double deltaStorage = currentBalance.waterStorage - balanceDataPreviousTimeStep.waterStorage;
         // [m3]
         currentBalance.waterSinkSource = computeWaterSinkSourceFlowsSum(deltaT);
         //[ m3]
         currentBalance.waterMBE = deltaStorage - currentBalance.waterSinkSource;
 
         // minimum reference water storage [m3] as % of current storage
-        double timePercentage = 0.001 * SF3Dmax(deltaT, 30.0) / HOUR_SECONDS;
+        const double timePercentage = 0.001 * SF3Dmax(deltaT, 30.0) / HOUR_SECONDS;
         double minRefWaterStorage = currentBalance.waterStorage * timePercentage;
         // [m3] minimum 1 liter
         minRefWaterStorage = SF3Dmax(minRefWaterStorage, 0.001);
 
         // Reference water [m3] for computation of mass balance error ratio
         // when the water sink/source is too low, use the reference water storage
-        double referenceWater = SF3Dmax(std::fabs(currentBalance.waterSinkSource), minRefWaterStorage);
+        const double referenceWater = SF3Dmax(std::fabs(currentBalance.waterSinkSource), minRefWaterStorage);
 
         currentBalance.waterMBR = currentBalance.waterMBE / referenceWater;
 
@@ -153,10 +164,11 @@ namespace soilFluxes3D::v2::Water
         balanceDataCurrentPeriod.waterMBE = deltaStoragePeriod - balanceDataCurrentPeriod.waterSinkSource;
         balanceDataWholePeriod.waterMBE = deltaStorageHistorical - balanceDataWholePeriod.waterSinkSource;
 
-        double referenceWater = SF3Dmax(0.001, balanceDataWholePeriod.waterSinkSource);
+        double referenceWater = SF3Dmax(0.001, std::fabs(balanceDataWholePeriod.waterSinkSource));
         balanceDataWholePeriod.waterMBR = balanceDataWholePeriod.waterMBE / referenceWater;
 
         balanceDataCurrentPeriod.waterStorage = balanceDataCurrentTimeStep.waterStorage;
+        balanceDataCurrentPeriod.waterSinkSource = 0.;
     }
 
     /*!
@@ -173,7 +185,7 @@ namespace soilFluxes3D::v2::Water
         double currMBRerror = std::fabs(balanceDataCurrentTimeStep.waterMBR);
 
         // critical error
-        if (std::isnan(currMBRerror))
+        if (! std::isfinite(currMBRerror))
         {
             if(deltaT > parameters.deltaTmin)
             {
@@ -270,15 +282,19 @@ namespace soilFluxes3D::v2::Water
         computeCurrentMassBalance(deltaT);
     }
 
+
     __cudaSpec void updateLinkFlux(SF3Duint_t nodeIndex, u8_t linkIndex, double deltaT)
     {
         if(nodeGrid.linkData[linkIndex].linkType[nodeIndex] == linkType_t::NoLink)
             return;
 
-        SF3Duint_t linkedNodeIndex = nodeGrid.linkData[linkIndex].linkIndex[nodeIndex];
-        double matrixValue = getMatrixElement(nodeIndex, linkedNodeIndex);
-        nodeGrid.linkData[linkIndex].waterFlowSum[nodeIndex] += matrixValue * (nodeGrid.waterData.pressureHead[nodeIndex] - nodeGrid.waterData.pressureHead[linkedNodeIndex]) * deltaT;
+        const SF3Duint_t linkedNodeIndex = nodeGrid.linkData[linkIndex].linkIndex[nodeIndex];
+        const double matrixValue = getMatrixElement(nodeIndex, linkedNodeIndex);
+
+        nodeGrid.linkData[linkIndex].waterFlowSum[nodeIndex] += matrixValue * (nodeGrid.waterData.pressureHead[nodeIndex]
+                                                                               - nodeGrid.waterData.pressureHead[linkedNodeIndex]) * deltaT;
     }
+
 
     void computeCapacity(VectorCPU& vectorC)
     {
@@ -289,7 +305,7 @@ namespace soilFluxes3D::v2::Water
             nodeGrid.waterData.waterConductivity[nodeIndex] = computeNodeK(nodeIndex);
 
             // capacity vector
-            double dThetadH = computeNode_dTheta_dH(nodeIndex);
+            const double dThetadH = computeNode_dTheta_dH(nodeIndex);
             vectorC.values[nodeIndex] = nodeGrid.size[nodeIndex] * dThetadH;
 
             if(simulationFlags.computeHeat && simulationFlags.computeHeatVapor)
@@ -309,10 +325,10 @@ namespace soilFluxes3D::v2::Water
             return false;
 
         SF3Duint_t linkedNodeindex = nodeGrid.linkData[linkIndex].linkIndex[nodeIndex];
-        bool isNodeSoil = ! nodeGrid.surfaceFlag[nodeIndex];
-        bool isLinkedSoil = ! nodeGrid.surfaceFlag[linkedNodeindex];
+        const bool isNodeSoil = ! nodeGrid.surfaceFlag[nodeIndex];
+        const bool isLinkedSoil = ! nodeGrid.surfaceFlag[linkedNodeindex];
 
-        double flowArea = nodeGrid.linkData[linkIndex].interfaceArea[nodeIndex];
+        const double flowArea = nodeGrid.linkData[linkIndex].interfaceArea[nodeIndex];
 
         if (isNodeSoil && isLinkedSoil)
         {
@@ -332,73 +348,18 @@ namespace soilFluxes3D::v2::Water
         // heat
         if(simulationFlags.computeHeat && isNodeSoil && isLinkedSoil)
         {
-            double thermalLiquidFlux = computeThermalLiquidFlux(nodeIndex, linkIndex, processType::Water);
+            const double thermalLiquidFlux = computeThermalLiquidFlux(nodeIndex, linkIndex, processType::Water);
             nodeGrid.waterData.invariantFluxes[nodeIndex] += thermalLiquidFlux;
 
             // vapor
             if(simulationFlags.computeWater && simulationFlags.computeHeatVapor)
             {
-                double thermalVaporFlux = computeThermalVaporFlux(nodeIndex, linkIndex, processType::Water) / WATER_DENSITY;
+                const double thermalVaporFlux = computeThermalVaporFlux(nodeIndex, linkIndex, processType::Water) / WATER_DENSITY;
                 nodeGrid.waterData.invariantFluxes[nodeIndex] += thermalVaporFlux;
             }
         }
 
         return (matrixElement != 0.0);
-    }
-
-
-    __cudaSpec double runoff_old(SF3Duint_t i, SF3Duint_t j, u8_t approxNum, double deltaT, double flowSide)
-    {
-        // total water potential [m]
-        double H_i = 0.5 * (nodeGrid.waterData.pressureHead[i] + nodeGrid.waterData.oldPressureHead[i]);
-        double H_j = 0.5 * (nodeGrid.waterData.pressureHead[j] + nodeGrid.waterData.oldPressureHead[j]);
-
-        // rainfall predictor coefficient (first approximation)
-        if (approxNum == 0)
-        {
-            if (nodeGrid.waterData.waterFlow[i] > 0)
-                H_i += 0.5 * (nodeGrid.waterData.waterFlow[i] * deltaT) / nodeGrid.size[i];
-            if (nodeGrid.waterData.waterFlow[j] > 0)
-                H_j += 0.5 * (nodeGrid.waterData.waterFlow[j] * deltaT) / nodeGrid.size[j];
-        }
-
-        double dH = abs(H_i - H_j);
-        if(dH < EPSILON_METER)
-            return 0.0;
-
-        double z_i = nodeGrid.z[i] + nodeGrid.waterData.pond[i];
-        double z_j = nodeGrid.z[j] + nodeGrid.waterData.pond[j];
-
-        double H_max = SF3Dmax(H_i, H_j);
-        double z_max = SF3Dmax(z_i, z_j);
-
-        // height of free water surface [m]
-        double H_s = H_max - z_max;
-        if(H_s < EPSILON_METER)
-            return 0.0;
-
-        // Warning: cause underestimation of flow in lowland water bodies
-        // use only in land depressions (disabled: produces mass balance error)
-        //if((H_i > H_j && z_i < z_j) || ((H_i < H_j && z_i > z_j)))
-        //H_s = SF3Dmin(H_s, dH);
-
-        double cellDistance = nodeDistance2D(i, j);
-        double slope = dH / cellDistance;
-        double roughness = 0.5 * (nodeGrid.soilSurfacePointers[i].surfacePtr->roughness
-                                  + nodeGrid.soilSurfacePointers[j].surfacePtr->roughness);
-        if (roughness <= 0.0)
-            return 0.0;
-
-        // Manning equation
-        // cbrt is equivalent to pow(H_s, 2/3)
-        double v = cbrt(H_s * H_s) * sqrt(slope) / roughness;         // [m s-1]
-
-        nodeGrid.waterData.partialCourantWater[i] = SF3Dmax(nodeGrid.waterData.partialCourantWater[i], v * deltaT / cellDistance);
-
-        double flowArea = flowSide * H_s;       // [m2]
-
-        // surface conductance
-        return (v * flowArea) / dH;      // [m2 s-1]
     }
 
 
@@ -438,14 +399,14 @@ namespace soilFluxes3D::v2::Water
         // 2. topographic control
         // -------------------------
 
-        double zi = nodeGrid.z[i] + nodeGrid.waterData.pond[i];
-        double zj = nodeGrid.z[j] + nodeGrid.waterData.pond[j];
+        const double zi = nodeGrid.z[i] + nodeGrid.waterData.pond[i];
+        const double zj = nodeGrid.z[j] + nodeGrid.waterData.pond[j];
 
-        double Hmax = SF3Dmax(Hi, Hj);
-        double zmax = SF3Dmax(zi, zj);
+        const double Hmax = SF3Dmax(Hi, Hj);
+        const double zmax = SF3Dmax(zi, zj);
 
         // height of free water surface [m]
-        double Hs = Hmax - zmax;
+        const double Hs = Hmax - zmax;
         if (Hs <= EPSILON_METER)
             return 0.0;
 
@@ -453,38 +414,48 @@ namespace soilFluxes3D::v2::Water
         // 3. geometry
         // -------------------------
 
-        double dxy = nodeDistance2D(i, j);
+        const double dxy = nodeDistance2D(i, j);            // [m]
         if (dxy <= 0.0)
             return 0.0;
 
+        // [m2] interface area
+        if (flowSide <= 0.0)
+            return 0.0;
+
         // [s m-1/3] Manning roughness
-        double roughness = 0.5 * (nodeGrid.soilSurfacePointers[i].surfacePtr->roughness +
+        const double roughness = 0.5 * (nodeGrid.soilSurfacePointers[i].surfacePtr->roughness +
                                   nodeGrid.soilSurfacePointers[j].surfacePtr->roughness);
         if (roughness <= 0.0)
             return 0.0;
 
         // -------------------------
-        // 4. Manning diffusive-wave
+        // 4. Manning diffusive-wave (Picard linearization)
         // -------------------------
+        // Q = (1/n) * w * Hs^(5/3) * sqrt(dH/d)  =>  K = Q/dH = w * Hs^(5/3) / (n * sqrt(d * dH))
+        // Hi, Hj are built from the previous iterate, so the sqrt(dH) term is lagged (Picard):
+        // the system stays linear in the current approximation and converges to full Manning.
 
-        double A = flowSide * Hs;                       // [m²]
+        const double dH    = std::fabs(Hi - Hj);                     // [m]
+        const double dHreg = SF3Dmax(dH, 0.001);                // [m]
+
+        const double A = flowSide * Hs;                         // [m²]
 
         // cbrt is equivalent to pow(H_s, 2/3)
-        double Hs_2_3 = cbrt(Hs * Hs);
+        const double Hs_2_3 = cbrt(Hs * Hs);
 
-        double Kij = A * Hs_2_3 / (roughness * dxy);    // [m² s⁻¹]
+        const double coeff = Hs_2_3 / (roughness * std::sqrt(dxy * dHreg));
+        const double Kij = A * coeff;                           // [m² s⁻¹]
+
 
         // -------------------------
         // 5. Courant
         // -------------------------
+        // [m s-1] mean velocity consistent with the computed flux: v = Q / A = Kij * dH / A
+        // equals the Manning velocity Hs^(2/3)*sqrt(dH/d)/n  for dH >= 1 mm
 
-        double dH = abs(Hi - Hj);
-        double slope = (dH > EPSILON_METER) ? dH / dxy : 0.0;
+        const double v = dH * coeff;                            // [m s⁻¹]
 
-        // [m s-1] Manning velocity
-        double v = Hs_2_3 * sqrt(slope) / roughness;
-
-        nodeGrid.waterData.partialCourantWater[i] = SF3Dmax(nodeGrid.waterData.partialCourantWater[i], v * deltaT / dxy );
+        nodeGrid.waterData.partialCourantWater[i] = SF3Dmax(nodeGrid.waterData.partialCourantWater[i], v * deltaT / dxy);
 
         // Surface runoff conductance [m² s⁻¹]
         return Kij;
@@ -501,7 +472,7 @@ namespace soilFluxes3D::v2::Water
             soilNodeIndex = i;
         }
 
-        double cellDistance = nodeGrid.z[surfNodeIndex] - nodeGrid.z[soilNodeIndex];
+        const double cellDistance = nodeGrid.z[surfNodeIndex] - nodeGrid.z[soilNodeIndex];
         soilData_t& soilData = *(nodeGrid.soilSurfacePointers[soilNodeIndex].soilPtr);
 
         double boundaryFactor = 1.;
@@ -516,28 +487,33 @@ namespace soilFluxes3D::v2::Water
                 break;
         }
 
-        // The soil node is saturated
+        // the soil node is saturated
         if(nodeGrid.waterData.pressureHead[soilNodeIndex] > nodeGrid.z[surfNodeIndex])
             return (soilData.K_sat * boundaryFactor * flowArea) / cellDistance;
 
-        double surfH = 0.5 * (nodeGrid.waterData.pressureHead[surfNodeIndex] + nodeGrid.waterData.oldPressureHead[surfNodeIndex]);
-        double soilH = 0.5 * (nodeGrid.waterData.pressureHead[soilNodeIndex] + nodeGrid.waterData.oldPressureHead[soilNodeIndex]);
+        const double surfH = 0.5 * (nodeGrid.waterData.pressureHead[surfNodeIndex] + nodeGrid.waterData.oldPressureHead[surfNodeIndex]);
+        const double soilH = 0.5 * (nodeGrid.waterData.pressureHead[soilNodeIndex] + nodeGrid.waterData.oldPressureHead[soilNodeIndex]);
 
-        double surfaceWater = SF3Dmax(surfH - nodeGrid.z[surfNodeIndex], 0.);           // [m]
-        double surfaceBoundaryFlow = nodeGrid.waterData.waterFlow[surfNodeIndex];       // [m3 s-1]
-        if (surfaceBoundaryFlow < 0.)
-        {
-            double boundary_m = (surfaceBoundaryFlow * deltaT) / nodeGrid.size[surfNodeIndex];
-            surfaceWater = SF3Dmax(0., surfaceWater + boundary_m);                       // [m]
-        }
+        // [m] surface water at the beginning of the time step
+        const double initialSurfaceWater = SF3Dmax(nodeGrid.waterData.oldPressureHead[surfNodeIndex] - nodeGrid.z[surfNodeIndex], 0.);
 
-        double maxInfRate = surfaceWater / deltaT;                                      // [m s-1]
-        if(maxInfRate < 2.78e-11)   // 0.0001 mm/hour
+        // [m] net water input/output of the surface node during the time step:
+        // rain (+), evaporation and runoff boundary (-), already limited in updateBoundaryWaterData
+        const double netBoundaryWater = nodeGrid.waterData.waterFlow[surfNodeIndex] * deltaT / nodeGrid.size[surfNodeIndex];
+
+        // [m] maximum water available for infiltration in the time step
+        const double surfaceWater = SF3Dmax(0., initialSurfaceWater + netBoundaryWater);
+
+        // [m s-1]
+        const double maxInfRate = surfaceWater / deltaT;
+
+        // 0.001 mm/hour
+        if(maxInfRate < 2.8e-10)
             return 0.;
 
-        double dH = SF3Dmax(surfH - soilH, 1e-12);
-        double maxK = maxInfRate * (cellDistance / dH);
-        double meanK = computeMean(soilData.K_sat, nodeGrid.waterData.waterConductivity[soilNodeIndex], meanType);
+        const double dH = SF3Dmax(surfH - soilH, 1e-12);
+        const double maxK = maxInfRate * (cellDistance / dH);
+        const double meanK = computeMean(soilData.K_sat, nodeGrid.waterData.waterConductivity[soilNodeIndex], meanType);
 
         return (SF3Dmin(boundaryFactor * meanK, maxK) * flowArea) / cellDistance;
     }
@@ -545,9 +521,10 @@ namespace soilFluxes3D::v2::Water
 
     __cudaSpec double redistribution(SF3Duint_t i, SF3Duint_t j, double lateralVerticalRatio, double flowArea, linkType_t linkType, meanType_t meanType)
     {
-        double cellDistance;
         double k_i = nodeGrid.waterData.waterConductivity[i];
         double k_j = nodeGrid.waterData.waterConductivity[j];
+
+        double cellDistance;
         if(linkType == linkType_t::Lateral)
         {
             // horizontal
@@ -561,7 +538,7 @@ namespace soilFluxes3D::v2::Water
             cellDistance = std::fabs(nodeGrid.z[i] - nodeGrid.z[j]);
         }
 
-        double meanK = computeMean(k_i, k_j, meanType);
+        const double meanK = computeMean(k_i, k_j, meanType);
         return (meanK * flowArea) / cellDistance;
     }
 
@@ -575,10 +552,10 @@ namespace soilFluxes3D::v2::Water
         {
             double x_new = vectorB.values[row];
 
-            const uint32_t nrCols = matrixA.numColsInRow[row];
-            for(uint32_t col = 1; col < nrCols; ++col)
+            const u8_t nrCols = matrixA.numColsInRow[row];
+            for(u8_t col = 1; col < nrCols; ++col)
             {
-                const uint32_t index = matrixA.columnIndeces[row][col];
+                const SF3Duint_t index = matrixA.columnIndeces[row][col];
                 const double A = matrixA.values[row][col];
                 x_new -= A * vectorX.values[index];
             }
@@ -591,7 +568,7 @@ namespace soilFluxes3D::v2::Water
             const double x_old = vectorX.values[row];
             double currentNorm = std::fabs(x_new - x_old);
 
-            double psi = std::fabs(x_new - z_i);
+            const double psi = std::fabs(x_new - z_i);
             if (psi > 1.)
                 currentNorm *= (1. / psi);
             
@@ -621,7 +598,7 @@ namespace soilFluxes3D::v2::Water
             currentNorm = std::fabs(newCurrValue - vectorX.values[row]);
             vectorX.values[row] = newCurrValue;
 
-            double psi = newCurrValue - nodeGrid.z[row];
+            const double psi = std::fabs(newCurrValue - nodeGrid.z[row]);
             if(psi > 1.)
                 currentNorm /= psi;
 
@@ -641,6 +618,14 @@ namespace soilFluxes3D::v2::Water
         {
             std::memset(nodeGrid.waterData.invariantFluxes, 0, nodeGrid.nrNodes * sizeof(double));
         }
+
+        // Surface water evaporation is accumulated in a separate buffer and applied after the parallel loop:
+        // writing it directly on the upper (surface) node races with the
+        // initialization/boundary update of that same node, executed by another thread.
+        const bool computeSurfEvap = simulationFlags.computeHeat && simulationFlags.computeHeatVapor;
+        static std::vector<double> surfaceEvaporation;
+        if(computeSurfEvap)
+            surfaceEvaporation.assign(nodeGrid.nrSurfaceNodes, 0.);
 
         __parfor(__ompStatus)
         for (SF3Duint_t nodeIdx = 0; nodeIdx < nodeGrid.nrNodes; ++nodeIdx)
@@ -714,41 +699,38 @@ namespace soilFluxes3D::v2::Water
                     if(!simulationFlags.computeHeat || !simulationFlags.computeHeatVapor)
                         break;
 
+                    const double area = nodeGrid.linkData[0].interfaceArea[nodeIdx];             // [m2]
+
+                    // surface water evaporation only if the upper node is a surface node
                     const bool isUpLinked = (nodeGrid.linkData[0].linkType[nodeIdx] != linkType_t::NoLink);
                     const SF3Duint_t upIndex = isUpLinked ? nodeGrid.linkData[0].linkIndex[nodeIdx] : noDataU;
-                    const double surfaceWaterFraction = isUpLinked ? getNodeSurfaceWaterFraction(upIndex) : 0.;
+                    const bool hasSurfaceUp = isUpLinked
+                                              && upIndex < nodeGrid.nrSurfaceNodes
+                                              && nodeGrid.surfaceFlag[upIndex];
 
-                    double soilEvaporation;
-                    soilEvaporation = computeNodeAtmosphericLatentVaporFlux(nodeIdx) / WATER_DENSITY * nodeGrid.linkData[0].interfaceArea[nodeIdx];
+                    const double surfaceWaterFraction = hasSurfaceUp ? getNodeSurfaceWaterFraction(upIndex) : 0.;
+
+                    // [m3 s-1]
+                    double soilEvaporation = computeNodeAtmosphericLatentVaporFlux(nodeIdx) / WATER_DENSITY * area;
 
                     if(surfaceWaterFraction > 0.)
                     {
-                        double surfEvaporation = computeNodeAtmosphericLatentSurfaceWaterFlux(upIndex) / WATER_DENSITY * nodeGrid.linkData[0].interfaceArea[nodeIdx];
-
                         soilEvaporation *= (1. - surfaceWaterFraction);
-                        surfEvaporation *= surfaceWaterFraction;
 
-                        const double waterVolume = (nodeGrid.waterData.pressureHead[upIndex] - nodeGrid.z[upIndex]) * nodeGrid.size[upIndex];
-                        surfEvaporation = SF3Dmax(surfEvaporation, -waterVolume / deltaT);
-
-                        if(nodeGrid.boundaryData.boundaryType[upIndex] != boundaryType_t::NoBoundary)
-                        {
-                            #pragma omp atomic
-                            nodeGrid.boundaryData.waterFlowRate[upIndex] += surfEvaporation;
-                        }
-                        else
-                        {
-                            #pragma omp atomic
-                            nodeGrid.waterData.waterFlow[upIndex] += surfEvaporation;
-                        }
+                        // [m3 s-1] potential flux: the limit on available water is applied
+                        // after the loop, on the total flow of the surface node
+                        const double surfEvaporation = surfaceWaterFraction * computeNodeAtmosphericLatentSurfaceWaterFlux(upIndex)
+                                                       / WATER_DENSITY * area;
+                        #pragma omp atomic
+                        surfaceEvaporation[upIndex] += surfEvaporation;
                     }
 
-                    const double thetaR = nodeGrid.soilSurfacePointers[nodeIdx].soilPtr->Theta_r;
-                    const double thetaS = nodeGrid.soilSurfacePointers[nodeIdx].soilPtr->Theta_s;
-                    const double thetaV = computeNodeTheta(nodeIdx);
+                    const soilData_t& soil = *(nodeGrid.soilSurfacePointers[nodeIdx].soilPtr);
+                    const double theta = computeNodeTheta(nodeIdx);
+                    const double maxFlux = nodeGrid.size[nodeIdx] / deltaT;                       // [m3 s-1] per unit theta
 
-                    soilEvaporation = (soilEvaporation < 0.) ? SF3Dmax(soilEvaporation, -(thetaV - thetaR) * nodeGrid.size[nodeIdx] / deltaT)
-                                                             : SF3Dmin(soilEvaporation, (thetaS - thetaV) * nodeGrid.size[nodeIdx] / deltaT);
+                    soilEvaporation = (soilEvaporation < 0.) ? SF3Dmax(soilEvaporation, -(theta - soil.Theta_r) * maxFlux)
+                                                             : SF3Dmin(soilEvaporation,  (soil.Theta_s - theta) * maxFlux);
 
                     nodeGrid.boundaryData.waterFlowRate[nodeIdx] = soilEvaporation;
                     break;
@@ -756,7 +738,7 @@ namespace soilFluxes3D::v2::Water
                 case boundaryType_t::Culvert:
                 {
                     if(nodeGrid.culvertPtr[nodeIdx] == nullptr)
-                        assert(false); //? -> throwing error?
+                        continue;
 
                     const double culvertHeight = nodeGrid.culvertPtr[nodeIdx]->height;
                     const double culvertWidth = nodeGrid.culvertPtr[nodeIdx]->width;
@@ -797,6 +779,8 @@ namespace soilFluxes3D::v2::Water
                         flow = (boundaryArea / culvertRoughness) * std::sqrt(culvertSlope) * std::pow(hydraulicRadius, 2./3.);
                     }
 
+                    const double hAvail = SF3Dmax(0., waterLevel - nodeGrid.waterData.pond[nodeIdx]);
+                    flow = SF3Dmin(flow, hAvail * nodeGrid.size[nodeIdx] / deltaT);
                     nodeGrid.boundaryData.waterFlowRate[nodeIdx] = -flow;
                     break;
                 }
@@ -810,6 +794,40 @@ namespace soilFluxes3D::v2::Water
                 nodeGrid.boundaryData.waterFlowRate[nodeIdx] = 0.;
             else
                 nodeGrid.waterData.waterFlow[nodeIdx] += nodeGrid.boundaryData.waterFlowRate[nodeIdx];
+        }
+
+        // Apply the surface water evaporation (all other writes on surface nodes are completed)
+        if(computeSurfEvap)
+        {
+            __parfor(__ompStatus)
+            for (SF3Duint_t surfIdx = 0; surfIdx < nodeGrid.nrSurfaceNodes; ++surfIdx)
+            {
+                double surfEvap = surfaceEvaporation[surfIdx];
+
+                if(surfEvap < 0.)
+                {
+                    // [m3 s-1] maximum outflow: surface water available in the time step
+                    const double avgH = 0.5 * (nodeGrid.waterData.pressureHead[surfIdx]
+                                               + nodeGrid.waterData.oldPressureHead[surfIdx]);
+
+                    const double maxOutFlow = SF3Dmax(0., avgH - nodeGrid.z[surfIdx])
+                                              * nodeGrid.size[surfIdx] / deltaT;
+
+                    // waterFlow already contains sink/source (rain, limited evaporation) and boundary (runoff):
+                    // the net total flow must not drop below -maxOutFlow
+                    const double residualCapacity = SF3Dmax(0., maxOutFlow + nodeGrid.waterData.waterFlow[surfIdx]);
+                    surfEvap = SF3Dmax(surfEvap, -residualCapacity);
+                }
+
+                if(std::fabs(surfEvap) < DBL_EPSILON)
+                    continue;
+
+                // keep boundary flow rate (and its cumulated sum) consistent with the total flow
+                if(nodeGrid.boundaryData.boundaryType[surfIdx] != boundaryType_t::NoBoundary)
+                    nodeGrid.boundaryData.waterFlowRate[surfIdx] += surfEvap;
+
+                nodeGrid.waterData.waterFlow[surfIdx] += surfEvap;
+            }
         }
     }
 

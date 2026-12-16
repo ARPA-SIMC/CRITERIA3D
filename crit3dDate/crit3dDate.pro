@@ -11,9 +11,7 @@ TEMPLATE = lib
 CONFIG += staticlib
 
 CONFIG += debug_and_release
-CONFIG += c++11 c++14 c++17
-
-DEFINES += _CRT_SECURE_NO_WARNINGS
+CONFIG += c++17
 
 
 unix:{

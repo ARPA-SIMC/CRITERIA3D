@@ -12,7 +12,7 @@ namespace canopy
     double stemFlowRate(double maxStemFlowRate);
 
     bool waterManagementCanopy(double* StoredWater, double rainfall, double waterFreeEvaporation, double lai, double laiMin, double extinctionCoefficient, double leafStorage, double stemStorage, double maxStemFlowRate, double* freeRainfall, double* drainage, double *stemFlow, double* throughfallWater, double *soilWater);
-    bool waterManagementCanopy(double* storedWater, double rainfall, double waterFreeEvaporation, double lai, double laiMin, double extinctionCoefficient, double leafStorage, double stemStorage,double maxStemFlowRate, double *drainage);
+    bool waterManagementCanopy(double* storedWater, double rainfall, double waterFreeEvaporation, double lai, double laiMin, double extinctionCoefficient, double leafStorage, double stemStorage,double maxStemFlowRate, double *soilWater);
 
     double canopyInterceptionHydrall(double laiCanopy,double laiUnderstorey, double prec);
     double canopyNoInterceptedRainfallHydrall(double laiCanopy,double laiUnderstorey, double prec);

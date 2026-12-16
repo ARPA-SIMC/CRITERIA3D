@@ -25,9 +25,7 @@
     gantolini@arpae.it
 */
 
-#include <math.h>
-#include <stdio.h>
-
+#include <cstdio>
 #include "crit3dDate.h"
 
 
@@ -35,9 +33,9 @@
     #define NODATA -9999
 #endif
 
-const long daysInMonth[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-const long doyMonth[13] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365};
-const long doyMonthLeap[13] = {0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335, 366};
+constexpr int daysInMonth[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+constexpr int doyMonth[13] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365};
+constexpr int doyMonthLeap[13] = {0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335, 366};
 
 
 // index: 1 - 12
@@ -57,90 +55,87 @@ int getDaysInMonth(int month, int year)
 }
 
 
-Crit3DDate::Crit3DDate()
+// reads between minDigits and maxDigits decimal digits and advances p; returns false otherwise
+static bool parseDigits(const char*& p, const char* end, int minDigits, int maxDigits, int &value)
 {
-    day = 0; month = 0; year = 0;
+    int nrDigits = 0;
+    int result = 0;
+    while (p < end && nrDigits < maxDigits && *p >= '0' && *p <= '9')
+    {
+        result = result * 10 + (*p - '0');
+        ++p;
+        ++nrDigits;
+    }
+
+    if (nrDigits < minDigits)
+        return false;
+
+    value = result;
+    return true;
 }
 
 
-Crit3DDate::Crit3DDate(int myDay, int myMonth, int myYear)
+// The string must be in ISO 8601 format (YYYY-MM-DD), month and day can have one digit (2024-1-5).
+// Anything after the date is ignored only if it starts with 'T' or ' ' (date-time string).
+// If the string is not a valid date (format, month, day) the date is set to null date.
+Crit3DDate::Crit3DDate(const std::string &myDate)
 {
-    day = myDay; month = myMonth; year = myYear;
-}
+    // initialize to null date
+    day = month = year = 0;
 
+    const char* p = myDate.c_str();
+    const char* end = p + myDate.size();
 
-// myDate have to be in ISO 8601 form (YYYY-MM-DD)
-Crit3DDate::Crit3DDate(std::string myDate)
-{
-    sscanf(myDate.data(), "%d-%02d-%02d", &year, &month, &day);
-}
+    bool isNegative = false;
+    if (p < end && *p == '-')
+    {
+        isNegative = true;
+        ++p;
+    }
 
+    int myYear, myMonth, myDay;
+    if (! parseDigits(p, end, 1, 6, myYear) || p == end || *p != '-')
+        return;
+    ++p;
 
-void Crit3DDate::setDate(int myDay, int myMonth, int myYear)
-{
-    day = myDay; month = myMonth; year = myYear;
-}
+    if (! parseDigits(p, end, 1, 2, myMonth) || p == end || *p != '-')
+        return;
+    ++p;
 
+    if (! parseDigits(p, end, 1, 2, myDay))
+        return;
 
-bool operator == (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day == myDate2.day );
-}
+    if (p < end && *p != 'T' && *p != ' ')
+        return;
 
+    if (isNegative)
+        myYear = -myYear;
 
-bool operator != (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return ! ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day == myDate2.day );
-}
+    if ((myMonth < 1) || myMonth > 12 || myDay < 1 || myDay > getDaysInMonth(myMonth, myYear))
+        return;
 
-
-bool operator > (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return  ( myDate1.year > myDate2.year ||
-            ( myDate1.year == myDate2.year && myDate1.month > myDate2.month ) ||
-            ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day > myDate2.day ));
-}
-
-
-bool operator >= (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return ( myDate1.year > myDate2.year ||
-           ( myDate1.year == myDate2.year && myDate1.month > myDate2.month ) ||
-           ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day >= myDate2.day ));
-}
-
-
-bool operator < (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return  ( myDate1.year < myDate2.year ||
-            ( myDate1.year == myDate2.year && myDate1.month < myDate2.month ) ||
-            ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day < myDate2.day ));
-}
-
-
-bool operator <= (const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    return  ( myDate1.year < myDate2.year ||
-            ( myDate1.year == myDate2.year && myDate1.month < myDate2.month ) ||
-            ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day <= myDate2.day ));
+    day = myDay;
+    month = myMonth;
+    year = myYear;
 }
 
 
 Crit3DDate& operator ++ (Crit3DDate& myDate)
 {
-    if (myDate.day < getDaysInMonth(myDate.month, myDate.year))
+    if (myDate.day >= 1 && (myDate.day < 28 || myDate.day < getDaysInMonth(myDate.month, myDate.year)))
     {
-        myDate.day++;
+        ++myDate.day;
     }
     else
     {
         if (myDate.month < 12)
         {
-            myDate.month++;
+            ++myDate.month;
         }
         else
         {
-            myDate.year++;
+            if (++myDate.year == 0)
+                myDate.year = 1;
             myDate.month = 1;
         }
         myDate.day = 1;
@@ -154,17 +149,18 @@ Crit3DDate& operator -- (Crit3DDate& myDate)
 {
     if (myDate.day > 1)
     {
-        myDate.day--;
+        --myDate.day;
     }
     else
     {
         if (myDate.month > 1)
         {
-            myDate.month--;
+            --myDate.month;
         }
         else
         {
-            myDate.year--;
+            if (--myDate.year == 0)
+                myDate.year = -1;
             myDate.month = 12;
         }
         myDate.day = getDaysInMonth(myDate.month, myDate.year);
@@ -174,109 +170,62 @@ Crit3DDate& operator -- (Crit3DDate& myDate)
 }
 
 
-Crit3DDate Crit3DDate::addDays(long offset) const
+Crit3DDate Crit3DDate::addDays(int64_t offset) const
 {
     if (offset == 0) return (*this);
 
-    long julianDay = getJulianDay(day, month, year);
+    // fast path for +1 / -1 day on valid dates with year > 1 (no year 0 crossing).
+    // Other dates (invalid, negative years) are handled by the julian day.
+    if ( (offset == 1 || offset == -1) && year > 1 && month >= 1 && month <= 12
+        && day >= 1 && (day <= 28 || day <= getDaysInMonth(month, year)) )
+    {
+        Crit3DDate newDate(*this);
+        if (offset == 1)
+            ++newDate;
+        else
+            --newDate;
+
+        return newDate;
+    }
+
+    const int64_t julianDay = getJulianDay(day, month, year);
     return getDateFromJulianDay(julianDay + offset);
 }
 
 
-int Crit3DDate::daysTo(const Crit3DDate& newDate) const
+int64_t Crit3DDate::daysTo(const Crit3DDate& newDate) const
 {
-    long j1 = getJulianDay(this->day, this->month, this->year);
-    long j2 = getJulianDay(newDate.day, newDate.month, newDate.year);
+    const int64_t j1 = getJulianDay(this->day, this->month, this->year);
+    const int64_t j2 = getJulianDay(newDate.day, newDate.month, newDate.year);
     return j2-j1;
 }
 
 
-int daysTo(const Crit3DDate& firstDate, const Crit3DDate& lastDate)
-{
-    long j1 = getJulianDay(firstDate.day, firstDate.month, firstDate.year);
-    long j2 = getJulianDay(lastDate.day, lastDate.month, lastDate.year);
-    return j2-j1;
-}
-
-
-Crit3DDate max(const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    if  ( myDate1.year > myDate2.year ||
-        ( myDate1.year == myDate2.year && myDate1.month > myDate2.month ) ||
-        ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day > myDate2.day ))
-        return myDate1;
-    else
-        return myDate2;
-}
-
-
-Crit3DDate min(const Crit3DDate& myDate1, const Crit3DDate& myDate2)
-{
-    if  ( myDate1.year < myDate2.year ||
-        ( myDate1.year == myDate2.year && myDate1.month < myDate2.month ) ||
-        ( myDate1.year == myDate2.year && myDate1.month == myDate2.month && myDate1.day < myDate2.day ))
-        return myDate1;
-    else
-        return myDate2;
-}
-
-
-Crit3DDate getDateFromDoyGeneric(int year, int doy)
+// NOTE: doyOffset is 0-based here (doyOffset = 0 -> 1 January), unlike getDateFromDoy (1-based).
+Crit3DDate getDateFromDoyGeneric(int year, int doyOffset)
 {
     Crit3DDate firstJan = Crit3DDate(1, 1, year);
-    return firstJan.addDays(doy);
+    return firstJan.addDays(doyOffset);
 }
 
 
 Crit3DDate getDateFromDoy(int year, int doy)
 {
-    if ((doy < 1) || (doy > 366))
-    {
-        return NO_DATE;               // null date
-    }
+    if ((doy < 1) || doy > 366)
+        return NO_DATE;
 
-    int day;
-    int month = 1;
-    if (isLeapYear(year))
-    {
-        while (doy > doyMonthLeap[month] && month < 12)
-            month++;
+    const bool leap = isLeapYear(year);
+    if (! leap && doy == 366)
+        return {31, 12, year};
 
-        day = doy - doyMonthLeap[month - 1];
-    }
-    else
-    {
-        if (doy == 366)
-        {
-            return {31, 12, year};
-        }
+    const int* table = leap ? doyMonthLeap : doyMonth;
+    int month = ((doy - 1) >> 5) + 1;
+    if (month < 12 && doy > table[month])
+        ++month;
 
-        while (doy > doyMonth[month] && month < 12)
-            month++;
-
-        day = doy - doyMonth[month - 1];
-    }
+    const int day = doy - table[month - 1];
 
     return {day, month, year};
-}
-
-
-void Crit3DDate::setNullDate()
-{
-    day = 0;
-    month = 0;
-    year = 0;
-}
-
-bool Crit3DDate::isNullDate()
-{
-    return (day == 0 && month == 0 && year == 0);
-}
-
-
-int difference(const Crit3DDate &firstDate, const Crit3DDate &lastDate)
-{
-    return firstDate.daysTo(lastDate);
 }
 
 
@@ -296,6 +245,9 @@ bool isLeapYear(int year)
 
 int getDoyFromDate(const Crit3DDate &myDate)
 {
+    if ((myDate.month < 1) || (myDate.month > 12))
+        return NODATA;
+
     int doy = doyMonth[myDate.month-1] + myDate.day;
 
     if (myDate.month > 2 && isLeapYear(myDate.year))
@@ -307,34 +259,22 @@ int getDoyFromDate(const Crit3DDate &myDate)
 
 int getMonthFromDoy(int doy, int year)
 {
-    if ((doy < 1) || (doy > 366))
+    if ((doy < 1) || doy > 366)
         return NODATA;
 
-    int month = 1;
-    if (isLeapYear(year))
-    {
-        while (doy > doyMonthLeap[month] && month < 12)
-            month++;
-    }
-    else
-    {
-        while (doy > doyMonth[month] && month < 12)
-            month++;
-    }
+    const int* table = isLeapYear(year) ? doyMonthLeap : doyMonth;
+    int month = ((doy - 1) >> 5) + 1;
+    if (month < 12 && doy > table[month])
+        ++month;
 
     return month;
 }
 
-/* old version
-static inline long floordiv(long a, long b)
-{
-    return (a - (a < 0 ? b - 1 : 0)) / b;
-}*/
 
-static inline long floordiv(long a, long b)
+static inline int64_t floordiv(int64_t a, int64_t b)
 {
-    long q = a / b;
-    long r = a % b;
+    int64_t q = a / b;
+    int64_t r = a % b;
 
     if (r != 0 && ((r > 0) != (b > 0)))
         --q;
@@ -342,7 +282,8 @@ static inline long floordiv(long a, long b)
     return q;
 }
 
-inline long getJulianDay(int day, int month, int year)
+
+int64_t getJulianDay(int day, int month, int year)
 {
     // Adjust for no year 0
     if (year < 0)
@@ -353,14 +294,14 @@ inline long getJulianDay(int day, int month, int year)
      * This formula is correct for all julian days, when using mathematical integer
      * division (round to negative infinity), not c++11 integer division (round to zero)
      */
-    const long a = floordiv(14 - month, 12);
-    const long y = year + 4800 - a;
-    const long m = month + 12 * a - 3;
+    const int64_t a = floordiv(14 - month, 12);
+    const int64_t y = int64_t(year) + 4800 - a;
+    const int64_t m = int64_t(month) + 12 * a - 3;
     return day + floordiv(153 * m + 2, 5) + 365 * y + floordiv(y, 4) - floordiv(y, 100) + floordiv(y, 400) - 32045;
 }
 
 
-Crit3DDate getDateFromJulianDay(long julianDay)
+Crit3DDate getDateFromJulianDay(int64_t julianDay)
 {
     /*
      * Math from The Calendar FAQ at http://www.tondering.dk/claus/cal/julperiod.php
@@ -368,28 +309,29 @@ Crit3DDate getDateFromJulianDay(long julianDay)
      * division (round to negative infinity), not c++11 integer division (round to zero)
      */
 
-    const long a = julianDay + 32044;
-    const long b = floordiv(4 * a + 3, 146097);
-    const int  c = a - floordiv(146097 * b, 4);
-    const int  d = floordiv(4 * c + 3, 1461);
-    const int  e = c - floordiv(1461 * d, 4);
-    const int  m = floordiv(5 * e + 2, 153);
-    const int  day = e - floordiv(153 * m + 2, 5) + 1;
-    const int  month = m + 3 - 12 * floordiv(m, 10);
-    int  year = 100 * b + d - 4800 + floordiv(m, 10);
+    const int64_t a = julianDay + 32044;
+    const int64_t b = floordiv(4 * a + 3, 146097);
+    const int64_t c = a - floordiv(146097 * b, 4);  // sempre in [0, 36524]
+
+    const int64_t d = (4 * c + 3) / 1461;
+    const int64_t e = c - (1461 * d) / 4;
+    const int64_t m = (5 * e + 2) / 153;
+    const int64_t day = e - (153 * m + 2) / 5 + 1;
+    const int64_t month = m + 3 - 12 * (m / 10);
+    int64_t year = 100 * b + d - 4800 + (m / 10);
 
     // Adjust for no year 0
     if (year <= 0)
         --year ;
 
-    return { day, month, year };
+    return { int(day), int(month), int(year) };
 }
 
 
 std::string Crit3DDate::toISOString() const
 {
-    char myStr[11];
-    sprintf (myStr, "%d-%02d-%02d", this->year, this->month, this->day);
+    char myStr[32];
+    snprintf(myStr, sizeof(myStr), "%d-%02d-%02d", this->year, this->month, this->day);
 
     return std::string(myStr);
 }
@@ -397,8 +339,8 @@ std::string Crit3DDate::toISOString() const
 
 std::string Crit3DDate::toString() const
 {
-    char myStr[9];
-    sprintf (myStr, "%d%02d%02d", this->year, this->month, this->day);
+    char myStr[32];
+    snprintf(myStr, sizeof(myStr), "%d%02d%02d", this->year, this->month, this->day);
 
     return std::string(myStr);
 }

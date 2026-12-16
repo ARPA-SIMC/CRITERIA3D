@@ -144,7 +144,6 @@ double getAirVaporDeficit(double myT, double myVapor)
 /*!
  * \brief [J kg-1] latent heat of vaporization
  * \param myTCelsius
- * \return result
  */
 double latentHeatVaporization(double myTCelsius)
 {
@@ -156,7 +155,6 @@ double latentHeatVaporization(double myTCelsius)
  * \brief [kPa °C-1] psychrometric instrument constant
  * \param myPressure [kPa]
  * \param myTemp [°C]
- * \return result
  */
 double psychro(double myPressure, double myTemp)
 {
@@ -209,7 +207,7 @@ double aerodynamicConductance(double heightTemperature,
     double H, oldH;                     // (W m-2) sensible heat flux
     double Ch;                          // (J m-3 K-1) volumetric specific heat of air
 
-    windSpeed = MAXVALUE(windSpeed, 0.01);
+    windSpeed = std::max(windSpeed, 0.01);
 
     zeroPlane = 0.77 * roughnessHeight;
     roughnessMomentum = 0.13 * roughnessHeight;

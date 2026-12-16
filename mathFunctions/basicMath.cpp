@@ -155,12 +155,13 @@
         return float(sqrt(sum));
     }
 
+
     bool findLinesIntersection(float q1, float m1, float q2, float m2, float* x, float* y)
     {
         if (! isEqual(m1, m2))
         {
             *x = (q2 - q1) / (m1 - m2);
-            *y = m1 * (q2 - q1) / (m1 - m2) + q1;
+            *y = q1 + m1 * (*x);
             return true;
         }
         else
@@ -171,12 +172,13 @@
         }
     }
 
+
     bool findLinesIntersectionAboveThreshold(float q1, float m1, float q2, float m2, float myThreshold, float* x, float* y)
     {
         if (! isEqual(m1, m2))
         {
             *x = (q2 - q1) / (m1 - m2);
-            *y = m1 * (q2 - q1) / (m1 - m2) + q1;
+            *y = q1 + m1 * (*x);
             if (*x > myThreshold)
                 return true;
             else
@@ -432,7 +434,7 @@
                 {
                     double delta = list[i + 1] - list[i];
 
-                    if (std::abs(delta) < 1e-12)
+                    if (std::fabs(delta) < 1e-12)
                         return float(rank * 100.0);
 
                     rank += (value - list[i]) / delta / double(n);

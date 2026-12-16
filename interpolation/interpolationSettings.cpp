@@ -81,7 +81,7 @@ void Crit3DInterpolationSettings::setCurrentCombination(Crit3DProxyCombination v
     currentCombination = value;
 }
 
-Crit3DProxyCombination Crit3DInterpolationSettings::getCurrentCombination() const
+const Crit3DProxyCombination& Crit3DInterpolationSettings::getCurrentCombination() const
 {
     return currentCombination;
 }
@@ -91,14 +91,22 @@ void Crit3DInterpolationSettings::setSignificantCurrentCombination(unsigned int 
     currentCombination.setProxySignificant(index, isSignificant);
 }
 
-std::vector<Crit3DProxy> Crit3DInterpolationSettings::getCurrentProxy() const
+const std::vector<Crit3DProxy>& Crit3DInterpolationSettings::getCurrentProxyList() const
 {
-    return currentProxy;
+    return currentProxyList;
 }
 
-void Crit3DInterpolationSettings::setCurrentProxy(const std::vector<Crit3DProxy> &value)
+void Crit3DInterpolationSettings::setCurrentProxyList(const std::vector<Crit3DProxy> &proxyList)
 {
-    currentProxy = value;
+    currentProxyList = proxyList;
+
+    // keep indexHeight consistent with the list (retrend relies on it)
+    indexHeight = unsigned(NODATA);
+    for (unsigned i = 0; i < unsigned(currentProxyList.size()); i++)
+    {
+        if (getProxyPragaName(currentProxyList[i].getName()) == proxyHeight)
+            indexHeight = i;
+    }
 }
 
 void Crit3DInterpolationSettings::setUseInterpolatedTForRH(bool value)
@@ -158,7 +166,7 @@ void Crit3DInterpolationSettings::setMinPointsLocalDetrending(int newMinPointsLo
     minPointsLocalDetrending = newMinPointsLocalDetrending;
 }
 
-std::vector<double> Crit3DInterpolationSettings::getProxyFittingParameters(int tempIndex)
+const std::vector<double> &Crit3DInterpolationSettings::getProxyFittingParameters(int tempIndex)
 {
     if (tempIndex < int(fittingParameters.size()))
     {
@@ -183,7 +191,7 @@ void Crit3DInterpolationSettings::addFittingParameters(const std::vector<std::ve
     }
 }
 
-std::vector<std::function<double (double, std::vector<double> &)>> Crit3DInterpolationSettings::getFittingFunction() const
+const std::vector<std::function<double (double, std::vector<double> &)> > &Crit3DInterpolationSettings::getFittingFunction() const
 {
     return fittingFunction;
 }
@@ -315,14 +323,17 @@ Crit3DInterpolationSettings::Crit3DInterpolationSettings()
     initialize();
 }
 
-void Crit3DInterpolationSettings::initializeProxy()
+void Crit3DInterpolationSettings::initializeProxyList()
 {
-    proxyLoaded = false;
+    for (Crit3DProxy& proxy : currentProxyList)
+        proxy.clear();
 
-    currentProxy.clear();
+    currentProxyList.clear();
+
     selectedCombination.clear();
 
     indexHeight = unsigned(NODATA);
+    proxyLoaded = false;
 }
 
 void Crit3DInterpolationSettings::initialize()
@@ -336,6 +347,7 @@ void Crit3DInterpolationSettings::initialize()
 	useGlocalDetrending = false;
     useExcludeStationsOutsideDEM = false;
     topoDist_maxKh = 128;
+    topoDist_Kh = 0;
     useDewPoint = true;
     useInterpolatedTForRH = true;
     useMultipleDetrending = false;
@@ -361,7 +373,7 @@ void Crit3DInterpolationSettings::initialize()
     Kh_series.clear();
     Kh_error_series.clear();
 
-    initializeProxy();
+    initializeProxyList();
 }
 
 
@@ -491,12 +503,13 @@ void Crit3DProxy::setName(const std::string &value)
 
 gis::Crit3DRasterGrid *Crit3DProxy::getGrid() const
 {
-    return grid;
+    return _proxyGridPtr;
 }
 
-void Crit3DProxy::setGrid(gis::Crit3DRasterGrid *value)
+void Crit3DProxy::setGrid(gis::Crit3DRasterGrid *gridPointer, bool sharedGrid)
 {
-    grid = value;
+    _proxyGridPtr = gridPointer;
+    _isSharedGrid = sharedGrid;
 }
 
 std::string Crit3DProxy::getGridName() const
@@ -677,7 +690,10 @@ Crit3DProxy::Crit3DProxy()
 {
     name = "";
     gridName = "";
-    grid = new gis::Crit3DRasterGrid();
+
+    _proxyGridPtr = nullptr;
+    _isSharedGrid = false;
+
     forQualityControl = false;
 
     regressionR2 = NODATA;
@@ -686,8 +702,12 @@ Crit3DProxy::Crit3DProxy()
     lapseRateH1 = NODATA;
     lapseRateT0 = NODATA;
     lapseRateT1 = NODATA;
+
+    regressionIntercept = NODATA;
+    fittingFunctionName = noFunction;
     inversionLapseRate = NODATA;
     inversionIsSignificative = false;
+
     fittingParametersRange.clear();
     fittingFirstGuess.clear();
     firstGuessCombinations.clear();
@@ -699,6 +719,18 @@ Crit3DProxy::Crit3DProxy()
     proxyTable = "";
     proxyField = "";
 }
+
+
+void Crit3DProxy::clear()
+{
+    if (_proxyGridPtr != nullptr && ! _isSharedGrid)
+        delete _proxyGridPtr;
+
+    fittingParametersRange.clear();
+    fittingFirstGuess.clear();
+    firstGuessCombinations.clear();
+}
+
 
 float Crit3DProxy::getLapseRateH1() const
 {
@@ -743,16 +775,16 @@ void Crit3DProxy::setInversionIsSignificative(bool value)
 void Crit3DProxy::setRegressionR2(float myValue)
 { regressionR2 = myValue;}
 
-float Crit3DProxy::getRegressionR2()
+float Crit3DProxy::getRegressionR2() const
 { return regressionR2;}
 
 void Crit3DProxy::setRegressionSlope(float myValue)
 { regressionSlope = myValue;}
 
-float Crit3DProxy::getRegressionSlope()
+float Crit3DProxy::getRegressionSlope() const
 { return regressionSlope;}
 
-double Crit3DProxy::getValue(unsigned int pos, std::vector <double> proxyValues) const
+double Crit3DProxy::getValue(unsigned int pos, const std::vector <double>& proxyValues) const
 {
     if (pos < proxyValues.size())
         return proxyValues[pos];
@@ -777,20 +809,20 @@ void Crit3DProxy::initializeOrography()
 
 void Crit3DInterpolationSettings::addProxy(Crit3DProxy myProxy, bool isActive_)
 {
-    currentProxy.push_back(myProxy);
+    currentProxyList.push_back(myProxy);
 
     if (getProxyPragaName(myProxy.getName()) == proxyHeight)
-        setIndexHeight(int(currentProxy.size())-1);
+        setIndexHeight(int(currentProxyList.size()-1));
 
     selectedCombination.addProxyActive(isActive_);
     selectedCombination.addProxySignificant(false);
 }
 
 
-double Crit3DInterpolationSettings::getProxyValue(unsigned pos, std::vector <double> proxyValues) const
+double Crit3DInterpolationSettings::getProxyValue(unsigned pos, const std::vector <double> &proxyValues) const
 {
-    if (pos < currentProxy.size())
-        return currentProxy[pos].getValue(pos, proxyValues);
+    if (pos < currentProxyList.size())
+        return currentProxyList[pos].getValue(pos, proxyValues);
     else
         return NODATA;
 }

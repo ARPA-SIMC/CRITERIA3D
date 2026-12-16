@@ -5,8 +5,7 @@
 #
 #-----------------------------------------------------
 
-QT -= gui
-QT += sql
+QT   -= core gui
 
 TARGET = crop
 TEMPLATE = lib
@@ -26,12 +25,9 @@ win32:{
     TARGET = crop
 }
 
-INCLUDEPATH +=  ../crit3dDate ../mathFunctions ../soil ../utilities
+INCLUDEPATH +=  ../crit3dDate ../mathFunctions ../soil
 
 SOURCES += crop.cpp \
-    cropDbQuery.cpp \
-    cropDbTools.cpp \
-    landUnit.cpp \
     rainfallInterception.cpp \
     root.cpp \
     development.cpp \
@@ -39,8 +35,6 @@ SOURCES += crop.cpp \
 
 HEADERS += crop.h \
     biomass.h \
-    cropDbQuery.h \
-    cropDbTools.h \
     landUnit.h \
     rainfallInterception.h \
     root.h \

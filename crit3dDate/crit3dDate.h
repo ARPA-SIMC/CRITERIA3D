@@ -1,111 +1,188 @@
 #ifndef CRIT3DDATE_H
 #define CRIT3DDATE_H
 
-    #include <string>
+#include <string>
+#include <cstdint>
 
-    #ifndef HOUR_SECONDS
-        #define HOUR_SECONDS 3600
-    #endif
+#ifndef HOUR_SECONDS
+    #define HOUR_SECONDS 3600
+#endif
 
-    #ifndef DAY_SECONDS
-        #define DAY_SECONDS 86400
-    #endif
+#ifndef DAY_SECONDS
+    #define DAY_SECONDS 86400
+#endif
 
-    #ifndef NO_DATE
-        #define NO_DATE Crit3DDate(0,0,0)
-    #endif
 
-    #ifndef NO_DATETIME
-        #define NO_DATETIME Crit3DTime(NO_DATE, 0)
-    #endif
+// ---------------------------------------------------------------------------
+// Crit3DDate: proleptic Gregorian calendar date, without year 0 (1 BC = -1)
+// null date: 0/0/0
+// ---------------------------------------------------------------------------
+class Crit3DDate
+{
+public:
+    int day;
+    int month;
+    int year;
 
-    class Crit3DDate
+    constexpr Crit3DDate() : day(0), month(0), year(0) {}
+
+    constexpr Crit3DDate(int myDay, int myMonth, int myYear)
+        : day(myDay), month(myMonth), year(myYear) {}
+
+    // ISO 8601 (YYYY-MM-DD), invalid strings give the null date
+    Crit3DDate(const std::string& myDate);
+
+    constexpr void setDate(int myDay, int myMonth, int myYear)
+    { day = myDay; month = myMonth; year = myYear; }
+
+    constexpr bool isNullDate() const
+    { return day == 0 && month == 0 && year == 0; }
+
+    constexpr void setNullDate()
+    { day = 0; month = 0; year = 0; }
+
+    Crit3DDate addDays(int64_t offset) const;
+    int64_t daysTo(const Crit3DDate& newDate) const;
+
+    std::string toISOString() const;        // YYYY-MM-DD
+    std::string toString() const;           // YYYYMMDD
+};
+
+
+// comparison (lexicographic on year, month, day)
+constexpr bool operator == (const Crit3DDate& d1, const Crit3DDate& d2)
+{
+    return d1.year == d2.year && d1.month == d2.month && d1.day == d2.day;
+}
+
+constexpr bool operator < (const Crit3DDate& d1, const Crit3DDate& d2)
+{
+    if (d1.year != d2.year)
+        return d1.year < d2.year;
+    if (d1.month != d2.month)
+        return d1.month < d2.month;
+    return d1.day < d2.day;
+}
+
+constexpr bool operator != (const Crit3DDate& d1, const Crit3DDate& d2) { return !(d1 == d2); }
+constexpr bool operator >  (const Crit3DDate& d1, const Crit3DDate& d2) { return d2 < d1; }
+constexpr bool operator <= (const Crit3DDate& d1, const Crit3DDate& d2) { return !(d2 < d1); }
+constexpr bool operator >= (const Crit3DDate& d1, const Crit3DDate& d2) { return !(d1 < d2); }
+
+// prefix increment / decrement (one day)
+Crit3DDate& operator ++ (Crit3DDate& myDate);
+Crit3DDate& operator -- (Crit3DDate& myDate);
+
+
+// ---------------------------------------------------------------------------
+// Crit3DTime: date + seconds of the day [0, DAY_SECONDS)
+// ---------------------------------------------------------------------------
+class Crit3DTime
+{
+public:
+    Crit3DDate date;
+    int time;               // [s]
+
+    constexpr Crit3DTime() : date(), time(0) {}
+
+    // mySeconds out of [0, DAY_SECONDS) are normalized by shifting the date
+    Crit3DTime(const Crit3DDate &myDate, int mySeconds)
+        : date{myDate}, time{0}
     {
-    public:
-        int day;
-        int month;
-        int year;
+        if (mySeconds >= 0 && mySeconds < DAY_SECONDS)
+            time = mySeconds;
+        else
+            *this = addSeconds(mySeconds);
+    }
 
-        Crit3DDate();
-        Crit3DDate(int myDay, int myMonth, int myYear);
-        Crit3DDate(std::string myDate);
+    Crit3DTime addSeconds(int64_t mySeconds) const;
 
-        friend bool operator == (const Crit3DDate& myFirstDate, const Crit3DDate& mySecondDate);
-        friend bool operator != (const Crit3DDate& myFirstDate, const Crit3DDate& mySecondDate);
-        friend bool operator >  (const Crit3DDate& myFirstDate, const Crit3DDate& mySecondDate);
-        friend bool operator >= (const Crit3DDate& myFirstDate, const Crit3DDate& mySecondDate);
-        friend bool operator <  (const Crit3DDate& myFirstDate, const Crit3DDate& mySecondDate);
-        friend bool operator <= (const Crit3DDate& myFirstDate, const Crit3DDate& mySecondDate);
+    bool isEqual(const Crit3DTime& myTime) const;
 
-        friend Crit3DDate& operator ++ (Crit3DDate& myFirstDate);
-        friend Crit3DDate& operator -- (Crit3DDate& myFirstDate);
+    constexpr bool isNullTime() const
+    { return date.isNullDate() && time == 0; }
 
-        void setDate(int myDay, int myMonth, int myYear);
-        bool isNullDate();
-        void setNullDate();
+    constexpr void setNullTime()
+    { date.setNullDate(); time = 0; }
 
-        Crit3DDate addDays(long offset) const;
-        int daysTo(const Crit3DDate& newDate) const;
+    // accepted formats: YYYY-MM-DDTHH:MM[:SS] or YYYY-MM-DD HH:MM[:SS]
+    bool setFromISOString(const std::string &dateTimeStr);
+    bool setFromISOString_fast(const std::string &dateTimeStr);
 
-        std::string toISOString() const;
+    constexpr int getHour() const       { return time / int(HOUR_SECONDS); }
+    constexpr int getNearestHour() const  { return ((time + int(HOUR_SECONDS) / 2) / int(HOUR_SECONDS)) % 24; }
+    constexpr int getMinutes() const      { return (time % int(HOUR_SECONDS)) / 60; }
+    constexpr int getSeconds() const    { return time % 60; }
 
-        std::string toString() const;
-    };
+    // number of hours to newTime (minutes are ignored)
+    int64_t hourTo(const Crit3DTime &newTime) const;
+
+    std::string toISOString() const;        // YYYY-MM-DD HH:MM
+    std::string toString() const;           // YYYYMMDDTHHMM
+};
 
 
-    class Crit3DTime
-    {
-    public:
-        Crit3DDate date;
-        int time;               // [s]
+// comparison (lexicographic on date, time)
+constexpr bool operator == (const Crit3DTime& t1, const Crit3DTime& t2)
+{
+    return t1.date == t2.date && t1.time == t2.time;
+}
 
-        Crit3DTime();
-        Crit3DTime(const Crit3DDate &myDate, int myTime);
+constexpr bool operator < (const Crit3DTime& t1, const Crit3DTime& t2)
+{
+    return t1.date < t2.date || (t1.date == t2.date && t1.time < t2.time);
+}
 
-        friend bool operator > (const Crit3DTime& myFirstTime, const Crit3DTime& mySecondTime);
-        friend bool operator < (const Crit3DTime& myFirstTime, const Crit3DTime& mySecondTime);
-        friend bool operator >= (const Crit3DTime& myFirstTime, const Crit3DTime& mySecondTime);
-        friend bool operator <= (const Crit3DTime& myFirstTime, const Crit3DTime& mySecondTime);
-        friend bool operator == (const Crit3DTime& myFirstTime, const Crit3DTime& mySecondTime);
-        friend bool operator != (const Crit3DTime& myFirstTime, const Crit3DTime& mySecondTime);
+constexpr bool operator != (const Crit3DTime& t1, const Crit3DTime& t2) { return !(t1 == t2); }
+constexpr bool operator >  (const Crit3DTime& t1, const Crit3DTime& t2) { return t2 < t1; }
+constexpr bool operator <= (const Crit3DTime& t1, const Crit3DTime& t2) { return !(t2 < t1); }
+constexpr bool operator >= (const Crit3DTime& t1, const Crit3DTime& t2) { return !(t1 < t2); }
 
-        Crit3DTime addSeconds(long mySeconds) const;
-        bool isEqual(const Crit3DTime&) const;
-        bool isNullTime();
+inline bool Crit3DTime::isEqual(const Crit3DTime& myTime) const
+{
+    return *this == myTime;
+}
 
-        void setNullTime();
 
-        bool setFromISOString(const std::string &dateTimeStr);
+inline constexpr Crit3DDate NO_DATE{};
+inline constexpr Crit3DTime NO_DATETIME{};
 
-        int getHour() const;
-        int getNearestHour() const;
-        int getMinutes() const;
-        int getSeconds() const;
 
-        int hourTo(const Crit3DTime &newTime);
+// ---------------------------------------------------------------------------
+// calendar functions
+// ---------------------------------------------------------------------------
+bool isLeapYear(int year);
+int getDaysInMonth(int month, int year);                // month: 1-12, NODATA if invalid
 
-        std::string toISOString() const;
-        std::string toString() const;
-    };
+int getDoyFromDate(const Crit3DDate& myDate);           // doy: 1-366
+int getMonthFromDoy(int doy, int year);
 
-    bool isLeapYear(int year);
-    int getDaysInMonth(int month, int year);
+Crit3DDate getDateFromDoy(int year, int doy);           // doy is 1-based (1 = 1 January)
+Crit3DDate getDateFromDoyGeneric(int year, int doyOffset);  // doyOffset is 0-based (0 = 1 January), may exceed the year
 
-    int getDoyFromDate(const Crit3DDate& myDate);
-    int getMonthFromDoy(int doy,int year);
+int64_t getJulianDay(int day, int month, int year);
+Crit3DDate getDateFromJulianDay(int64_t julianDay);
 
-    Crit3DDate getDateFromDoy(int year, int doy);
-    Crit3DDate getDateFromDoyGeneric(int year, int doy);
+inline Crit3DDate maxDate(const Crit3DDate& myDate1, const Crit3DDate& myDate2)
+{
+    return (myDate1 > myDate2) ? myDate1 : myDate2;
+}
 
-    Crit3DDate max(const Crit3DDate& myDate1, const Crit3DDate& myDate2);
-    Crit3DDate min(const Crit3DDate& myDate1, const Crit3DDate& myDate2);
+inline Crit3DDate minDate(const Crit3DDate& myDate1, const Crit3DDate& myDate2)
+{
+    return (myDate1 < myDate2) ? myDate1 : myDate2;
+}
 
-    int difference(const Crit3DDate &firstDate, const Crit3DDate &lastDate);
+// number of days from firstDate to lastDate
+inline int64_t daysTo(const Crit3DDate& firstDate, const Crit3DDate& lastDate)
+{
+    return firstDate.daysTo(lastDate);
+}
 
-    inline long getJulianDay(int day, int month, int year);
-    Crit3DDate getDateFromJulianDay(long julianDay);
-
-    int daysTo(const Crit3DDate& firstDate, const Crit3DDate& lastDate);
+inline int64_t difference(const Crit3DDate& firstDate, const Crit3DDate& lastDate)
+{
+    return firstDate.daysTo(lastDate);
+}
 
 
 #endif // CRIT3DDATE_H

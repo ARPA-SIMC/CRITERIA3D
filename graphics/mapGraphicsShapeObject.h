@@ -40,7 +40,7 @@
         std::vector< std::vector<GeoBounds>> geoBounds;
         std::vector< std::vector<LatLonPoint>> geoPoints;
 
-        std::vector<float> values;
+        std::vector<double> values;
         std::vector<std::string> categories;
 
         bool _isDrawing;
@@ -79,20 +79,22 @@
 
         ~MapGraphicsShapeObject()
         {
-            delete colorScale;
             delete geoMap;
         }
 
-        Crit3DColorScale* colorScale;
+        Crit3DColorScale colorScale;
 
         void updateCenter();
         void clear();
 
         bool initializeUTM(Crit3DShapeHandler* shapePtr);
-        void setNumericValues(std::string fieldName);
-        void setCategories(std::string fieldName);
 
-        int getSelected() { return _selectedShape; }
+        void setNumericValues(const std::string& fieldName);
+        void setCategories(const std::string& fieldName);
+
+        int getNrShapes() const { return _nrShapes; }
+        int getSelected() const { return _selectedShape; }
+
         void setSelected(int index) { _selectedShape = index; }
         void setSelectedRed(bool value) { _isSelectedRed = value; }
         bool isSelectedRed() { return _isSelectedRed; }
