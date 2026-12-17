@@ -24,7 +24,9 @@
     private:
         unsigned int _nrColors, _nrKeyColors;
         std::vector<Crit3DColor> color;
+
         double _minimum, _maximum;
+
         bool _isFixedRange;
         bool _isHideMinimum;
         bool _isHideZero;
@@ -57,7 +59,7 @@
         Crit3DColor* getColor(double myValue);
         unsigned int getColorIndex(double myValue) const;
 
-        bool setRange(float minimum, float maximum);
+        bool setRange(double minimum, double maximum);
 
         void setFixedRange(bool fixedRange) { _isFixedRange = fixedRange; }
         bool isFixedRange() const { return _isFixedRange; }

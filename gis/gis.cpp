@@ -25,11 +25,13 @@
     Gabriele Antolini gantolini@arpae.it
 */
 
-#include <math.h>
+#include <cmath>
+#include <vector>
 #include <algorithm>
 #include <set>
 #include <unordered_set>
 #include <limits>
+#include <climits>
 
 #include "commonConstants.h"
 #include "basicMath.h"
@@ -42,7 +44,7 @@ namespace gis
     {
         /*!  WGS84 */
         this->equatorialRadius = 6378137.0 ;
-        this->eccentricitySquared = 6.69438000426083E-03;
+        this->eccentricitySquared = 6.69437999014E-03;
     }
 
     void Crit3DGisSettings::initialize()
@@ -292,6 +294,10 @@ namespace gis
     // execute clear() and set the new header before to call this function
     bool Crit3DRasterGrid::initializeGrid(float initValue)
     {
+        // check invCellSize
+        if (header.cellSize > 0.0 && (isEqual(header.invCellSize, NODATA) || header.invCellSize <= 0.0))
+            header.invCellSize = 1.0 / header.cellSize;
+
         const int nrRows = header.nrRows;
         const int nrCols = header.nrCols;
 
@@ -435,25 +441,31 @@ namespace gis
     }
 
 
-    Crit3DPoint Crit3DRasterGrid::getCenter()
+    Crit3DPoint Crit3DRasterGrid::getCenter() const
     {
         Crit3DPoint center;
+        if (!isLoaded || value == nullptr || header.cellSize <= 0.0)
+            return center;
+
+        center.utm.x = header.llCorner.x + (header.nrCols * header.cellSize) * 0.5;
+        center.utm.y = header.llCorner.y + (header.nrRows * header.cellSize) * 0.5;
+
         int row, col;
-        center.utm.x = (header.llCorner.x + (header.nrCols * header.cellSize)/2.);
-        center.utm.y = (header.llCorner.y + (header.nrRows * header.cellSize)/2.);
         getRowCol(center.utm.x, center.utm.y, row, col);
-        center.z = double(value[row][col]);
+        center.z = isOutOfGrid(row, col) ? header.flag : double(value[row][col]);
 
         return center;
     }
 
 
-    Crit3DGeoPoint Crit3DRasterGrid::getCenterLatLon(const Crit3DGisSettings &gisSettings)
+    Crit3DGeoPoint Crit3DRasterGrid::getCenterLatLon(const Crit3DGisSettings &gisSettings) const
     {
-        Crit3DUtmPoint utmCenter = this->getCenter().utm;
         Crit3DGeoPoint geoCenter;
-        getLatLonFromUtm(gisSettings, utmCenter, geoCenter);
+        Crit3DUtmPoint utmCenter = this->getCenter().utm;
+        if (isEqual(utmCenter.x, NODATA) || isEqual(utmCenter.y, NODATA))
+            return geoCenter;
 
+        getLatLonFromUtm(gisSettings, utmCenter, geoCenter);
         return geoCenter;
     }
 
@@ -515,6 +527,9 @@ namespace gis
 
     float Crit3DRasterGrid::getValueFromRowCol(int row, int col) const
     {
+        if (!isLoaded || value == nullptr)
+            return header.flag;
+
         if (unsigned(row) >= unsigned(header.nrRows) ||
             unsigned(col) >= unsigned(header.nrCols))
             return header.flag;
@@ -523,7 +538,10 @@ namespace gis
     }
 
     float Crit3DRasterGrid::getValueFromXY(double x, double y) const
-    {       
+    {
+        if (!isLoaded || value == nullptr)
+            return header.flag;
+
         const int r = static_cast<int>(floor((y - header.llCorner.y) * header.invCellSize));
         const int row = (header.nrRows - 1) - r;
         const int col = static_cast<int>(floor((x - header.llCorner.x) * header.invCellSize));
@@ -664,12 +682,13 @@ namespace gis
     }
 
 
+    // integer
     float computeDistance(int x1, int y1, int x2, int y2)
     {
-        const float dx = float(x2 - x1);
-        const float dy = float(y2 - y1);
+        const double dx = static_cast<double>(x2) - static_cast<double>(x1);
+        const double dy = static_cast<double>(y2) - static_cast<double>(y1);
 
-        return sqrtf(dx * dx + dy * dy);
+        return static_cast<float>(std::sqrt(dx * dx + dy * dy));
     }
 
     float computeDistance(float x1, float y1, float x2, float y2)
@@ -877,17 +896,9 @@ namespace gis
      */
     void latLonToUtm(double lat, double lon, double *utmEasting, double *utmNorthing, int *zoneNumber)
     {
-        constexpr double ellipsoidK0 = 0.9996;
-
-        Crit3DEllipsoid referenceEllipsoid;
-        const double ae = referenceEllipsoid.equatorialRadius;
-        const double eccSquared = referenceEllipsoid.eccentricitySquared;
-
         //!< Make sure the longitude is between -180.00 .. 179.9: */
         const double lonTemp = (lon + 180.) - floor((lon + 180.) / 360.) * 360. - 180.;
 
-        const double latRad = lat * DEG_TO_RAD;
-        const double lonRad = lonTemp * DEG_TO_RAD;
         *zoneNumber = int(floor((lonTemp + 180.) / 6.)) + 1;
 
         //!<  Special zones for Norway: */
@@ -907,38 +918,7 @@ namespace gis
                 (*zoneNumber) = 37;
         }
 
-        //!<  puts origin in middle of zone */
-        const double lonOrigin = ((*zoneNumber) - 1.) * 6. - 180. + 3.;
-        const double lonOriginRad = lonOrigin * DEG_TO_RAD;
-
-        const double eccPrimeSquared = eccSquared / (1. - eccSquared);
-
-        const double n = ae / sqrt(1.0 - eccSquared * sin(latRad) * sin(latRad));
-        const double t = tan(latRad) * tan(latRad);
-        const double c = eccPrimeSquared * cos(latRad) * cos(latRad);
-        const double a = cos(latRad) * (lonRad - lonOriginRad);
-
-       const double  m = ae * ((1. - eccSquared / 4. - 3. * eccSquared * eccSquared / 64.
-          - 5. * eccSquared * eccSquared * eccSquared / 256.) * latRad
-          - (3. * eccSquared / 8 + 3 * eccSquared * eccSquared / 32.
-          + 45. * eccSquared * eccSquared * eccSquared / 1024.) * sin(2. * latRad)
-          + (15. * eccSquared * eccSquared / 256.
-          + 45. * eccSquared * eccSquared * eccSquared / 1024.) * sin(4. * latRad)
-          - (35. * eccSquared * eccSquared * eccSquared / 3072.) * sin(6. * latRad));
-
-        *utmEasting = (ellipsoidK0 * n * (a + (1 - t + c) * a * a * a / 6.
-                   + (5. - 18. * t + t * t + 72. * c
-                   - 58. * eccPrimeSquared) * a * a * a * a * a / 120.)
-                   + 500000.);
-
-        *utmNorthing = (ellipsoidK0 * (m + n * tan(latRad) * (a * a / 2.
-                    + (5. - t + 9. * c + 4. * c * c) * a * a * a * a / 24.
-                    + (61. - 58. * t + t * t + 600. * c
-                    - 330. * eccPrimeSquared) * a * a * a * a * a * a / 720.)));
-
-        //!<  offset for southern hemisphere: */
-        if (lat < 0)
-            (*utmNorthing) += 10000000.;
+        latLonToUtmForceZone(*zoneNumber, lat, lon, utmEasting, utmNorthing);
     }
 
 
@@ -1133,78 +1113,82 @@ namespace gis
             return false;
 
         const float flag = dem.header.flag;
-        if (isEqual(z, flag))
+        if (isEqual(z, flag) || isEqual(z, NODATA))
             return false;
 
-        const double cellSize = dem.header.cellSize;
+        const double h = dem.header.cellSize;
+        if (h <= 0.0)
+            return false;
 
-        // compute dz/dy
-        double dz = 0.0;
-        double dy = 0.0;
-        double dx = 0.0;
-        for (int i = -1; i <= 1; ++i)
+        double sxx = 0.0, syy = 0.0, sxy = 0.0;
+        double sxz = 0.0, syz = 0.0;
+        int validNeighbours = 0;
+
+        for (int dr = -1; dr <= 1; ++dr)
         {
-            if (i != 0)
+            for (int dc = -1; dc <= 1; ++dc)
             {
-                for(int j = -1; j <= 1; ++j)
-                {
-                    const float z1 = dem.getValueFromRowCol(row+i, col+j);
-                    if (! isEqual(z1, flag))
-                    {
-                        dz += i * (z - z1);
-                        dy += cellSize;
-                    }
-                }
+                if (dr == 0 && dc == 0)
+                    continue;
+
+                const float z1 = dem.getValueFromRowCol(row + dr, col + dc);
+                if (isEqual(z1, flag) || isEqual(z1, NODATA))
+                    continue;
+
+                const double w = (dr == 0 || dc == 0) ? 2.0 : 1.0;  // Pesi di Horn
+                const double dx = dc * h;                           // Est positivo
+                const double dy = -dr * h;                          // Nord positivo (row cresce verso Sud)
+                const double dz = double(z1) - double(z);
+
+                sxx += w * dx * dx;
+                syy += w * dy * dy;
+                sxy += w * dx * dy;
+                sxz += w * dx * dz;
+                syz += w * dy * dz;
+                ++validNeighbours;
             }
         }
 
-        dy = std::max(dy, EPSILON);
-        const double dz_dy = dz / dy;
-
-        // compute dz/dx
-        dz = 0.0;
-        dx = 0.0;
-        for (int j = -1; j <=1; ++j)
-        {
-            if (j != 0)
-            {
-                for(int i  =-1; i <=1; ++i)
-                {
-                    const float z1 = dem.getValueFromRowCol(row+i, col+j);
-                    if (! isEqual(z1, flag))
-                    {
-                        dz += j * (z - z1);
-                        dx += cellSize;
-                    }
-                }
-            }
-        }
-
-        dx = std::max(dx, EPSILON);
-        const double dz_dx = dz / dx;
-
-        // flat cell: same convention as the interior cells (slope = 0, aspect = 0)
-        if (std::fabs(dz_dx) < EPSILON && std::fabs(dz_dy) < EPSILON)
+        if (validNeighbours == 0)
         {
             slopeMap->value[row][col] = 0.f;
             aspectMap->value[row][col] = 0.f;
             return true;
         }
 
-        // slope in degrees
-        const double slope = atan(sqrt(dz_dx * dz_dx + dz_dy * dz_dy)) * RAD_TO_DEG;
-        slopeMap->value[row][col] = float(slope);
+        double gx = 0.0;                        // dz/dx (Est)
+        double gy = 0.0;                        // dz/dy (Nord)
+        const double det = sxx * syy - sxy * sxy;
+        const double trace = sxx + syy;
 
-        // compute with zero to east
-        double aspect = atan2(-dz_dy, dz_dx);
+        if (det > 1e-12 * trace * trace)
+        {
+            gx = (syy * sxz - sxy * syz) / det;
+            gy = (sxx * syz - sxy * sxz) / det;
+        }
+        else if (trace > 0.0)
+        {
+            // Vicini tutti collineari col centro (es. punta di cresta di una sola cella)
+            gx = sxz / trace;
+            gy = syz / trace;
+        }
 
-        // aspect in degrees: 0° = north, clockwise
-        aspect = 90.0 - aspect * RAD_TO_DEG;
-        if (aspect < 0)
-            aspect += 360.0;
+        if (std::fabs(gx) < EPSILON && std::fabs(gy) < EPSILON)
+        {
+            slopeMap->value[row][col] = 0.f;
+            aspectMap->value[row][col] = 0.f;
+            return true;
+        }
 
-        aspectMap->value[row][col] = float(aspect);
+        const double slopeDeg = std::atan(std::sqrt(gx * gx + gy * gy)) * RAD_TO_DEG;
+        slopeMap->value[row][col] = static_cast<float>(slopeDeg);
 
+        // Azimut di massima pendenza discendente (-gx, -gy): 0° = Nord, senso orario
+        double aspectDeg = std::atan2(-gx, -gy) * RAD_TO_DEG;
+        if (aspectDeg < 0.0)
+            aspectDeg += 360.0;
+
+        aspectMap->value[row][col] = static_cast<float>(aspectDeg);
         return true;
     }
 
@@ -1400,6 +1384,8 @@ namespace gis
                     else if (myOperation == operationDivide)
                         outputMap->value[row][col] = (map1->value[row][col] / myValue);
                 }
+                else
+                    outputMap->value[row][col] = outputMap->header.flag;
             }
         }
 
@@ -1500,21 +1486,32 @@ namespace gis
 
 
     bool isBoundaryRunoff(const Crit3DIndexGrid& indexMap, const Crit3DRasterGrid& dtm,
-                          const Crit3DRasterGrid& aspectMap, int row, int col)
+                          const Crit3DRasterGrid& aspectMap, const Crit3DRasterGrid& slopeMap, int row, int col)
     {
-        // not is boundary -> skip
+        // not boundary -> skip
         if (! isBoundary(dtm, row, col))
             return false;
 
         // check index map
-        long index = indexMap.getValueFromRowCol(row, col);
-        long nullIndex = long(indexMap.header.flag);
-        if (index == nullIndex)
+        const long index = indexMap.getValueFromRowCol(row, col);
+        const long flagIndex = long(indexMap.header.flag);
+        if (index == flagIndex)
             return false;
 
-        // is strict minimum: boundary runoff
+        // strict minimum -> is boundary runoff
         if (isMinimum(dtm, true, row, col))
             return true;
+
+        // check slope
+        const float slope = slopeMap.getValueFromRowCol(row, col);
+        if (isEqual(slope, slopeMap.header.flag) || isEqual(slope, NODATA))
+            return false;
+
+        if (isEqual(slope, 0.f))
+        {
+            // local minimum -> boundary runoff
+            return isMinimum(dtm, false, row, col);
+        }
 
         // check aspect
         float aspect = aspectMap.getValueFromRowCol(row, col);
@@ -1541,7 +1538,7 @@ namespace gis
 
         long indexBoundary = indexMap.getValueFromRowCol(row + r, col + c);
 
-        return (indexBoundary == nullIndex);
+        return (indexBoundary == flagIndex);
     }
 
 
@@ -1622,7 +1619,6 @@ namespace gis
             return false;
 
         double x, y;
-        int inputRow, inputCol;
 
         const int dim = 3;
         const double step = outputMap->header.cellSize / (2*dim+1);
@@ -1637,13 +1633,11 @@ namespace gis
 
                 for (int i = -dim; i <= dim; i++)
                     for (int j = -dim; j <= dim; j++)
-                        if (! gis::isOutOfGridXY(x+(i*step), y+(j*step), inputMap.header))
-                        {
-                            inputMap.getRowCol(x+(i*step), y+(j*step), inputRow, inputCol);
-                            const float value = inputMap.value[inputRow][inputCol];
-                            if (! isEqual(value, inputMap.header.flag))
-                                valuesList.push_back(value);
-                        }
+                    {
+                        const float value = inputMap.getValueFromXY(x+(i*step), y+(j*step));
+                        if (! isEqual(value, inputMap.header.flag))
+                            valuesList.push_back(value);
+                    }
 
                 if (valuesList.empty())
                     outputMap->value[row][col] = outputMap->header.flag;
@@ -1736,6 +1730,188 @@ namespace gis
     }
 
 
+    /*!
+     * \brief computeTopographicDistanceMap_new
+     * for each cell: maximum elevation along the line to myPoint, above the lower of the two endpoints.
+     * O(N): cells are processed in square rings of increasing Chebyshev distance from myPoint;
+     * the maximum along the ray is interpolated from the two cells of the previous ring
+     * crossed by the line towards myPoint (XDraw scheme), plus the cell itself.
+     */
+    bool computeTopographicDistanceMap_new(const Crit3DPoint& myPoint,
+                                           const Crit3DRasterGrid& dem, Crit3DRasterGrid* myMap)
+    {
+        if (myMap == nullptr || myMap == &dem || !dem.isLoaded || dem.value == nullptr)
+            return false;
+
+        if (dem.header.cellSize <= 0.0 ||
+            isEqual(myPoint.utm.x, NODATA) || isEqual(myPoint.utm.y, NODATA) || isEqual(myPoint.z, NODATA))
+            return false;
+
+        if (!myMap->initializeGrid(dem))
+            return false;
+
+        const int nrRows = dem.header.nrRows;
+        const int nrCols = dem.header.nrCols;
+        const float flag = dem.header.flag;
+        const double cellSize = dem.header.cellSize;
+        const double cellSize2 = cellSize * cellSize;
+        const float zPoint = static_cast<float>(myPoint.z);
+        constexpr float NO_VALUE = -std::numeric_limits<float>::max();
+
+        int rowP, colP;
+        dem.getRowCol(myPoint.utm.x, myPoint.utm.y, rowP, colP);
+
+        // DEM at the point position (last sample of the path when the cell is the lower endpoint)
+        float demPoint = dem.getValueFromXY(myPoint.utm.x, myPoint.utm.y);
+        if (isEqual(demPoint, flag) || isEqual(demPoint, NODATA))
+            demPoint = NO_VALUE;
+
+        // pathMax: max DEM along the path from myPoint (excluded) to the cell (included)
+        std::vector<float> pathMax(static_cast<size_t>(nrRows) * static_cast<size_t>(nrCols), NO_VALUE);
+
+        auto index = [nrCols](int row, int col)
+        {
+            return static_cast<size_t>(row) * static_cast<size_t>(nrCols) + static_cast<size_t>(col);
+        };
+
+        auto readPathMax = [&](int r, int c) -> float
+        {
+            return dem.isOutOfGrid(r, c) ? NO_VALUE : pathMax[index(r, c)];
+        };
+
+        auto processCell = [&](int row, int col, int ring)
+        {
+            float parentMax = NO_VALUE;
+            if (ring > 1)
+            {
+                const int dr = row - rowP;
+                const int dc = col - colP;
+                const int absDr = std::abs(dr);
+                const int absDc = std::abs(dc);
+                const double ratio = static_cast<double>(ring - 1) / static_cast<double>(ring);
+
+                if (absDr == ring && absDc == ring)
+                {
+                    // Ring corner: exact diagonal parent on (ring - 1)
+                    const int rp = row - (dr > 0 ? 1 : -1);
+                    const int cp = col - (dc > 0 ? 1 : -1);
+                    parentMax = readPathMax(rp, cp);
+                }
+                else if (absDr == ring)
+                {
+                    // Top/bottom side: exact integer parent row on (ring - 1), interpolate column only
+                    const int rp = row - (dr > 0 ? 1 : -1);
+                    const double parentCol = colP + dc * ratio;
+                    const int c0 = static_cast<int>(std::floor(parentCol));
+                    const int c1 = static_cast<int>(std::ceil(parentCol));
+                    const double w = parentCol - c0;
+
+                    const float m0 = readPathMax(rp, c0);
+                    const float m1 = (c1 == c0) ? m0 : readPathMax(rp, c1);
+
+                    if (m0 == NO_VALUE) parentMax = m1;
+                    else if (m1 == NO_VALUE) parentMax = m0;
+                    else parentMax = static_cast<float>(m0 * (1.0 - w) + m1 * w);
+                }
+                else
+                {
+                    // Left/right side: exact integer parent col on (ring - 1), interpolate row only
+                    const int cp = col - (dc > 0 ? 1 : -1);
+                    const double parentRow = rowP + dr * ratio;
+                    const int r0 = static_cast<int>(std::floor(parentRow));
+                    const int r1 = static_cast<int>(std::ceil(parentRow));
+                    const double w = parentRow - r0;
+
+                    const float m0 = readPathMax(r0, cp);
+                    const float m1 = (r1 == r0) ? m0 : readPathMax(r1, cp);
+
+                    if (m0 == NO_VALUE) parentMax = m1;
+                    else if (m1 == NO_VALUE) parentMax = m0;
+                    else parentMax = static_cast<float>(m0 * (1.0 - w) + m1 * w);
+                }
+            }
+
+            const float z = dem.value[row][col];
+            const bool isValid = !isEqual(z, flag) && !isEqual(z, NODATA);
+            pathMax[index(row, col)] = isValid ? std::max(parentMax, z) : parentMax;
+
+            if (!isValid)
+                return;
+
+            double x, y;
+            dem.getXY(row, col, x, y);
+            const double dx = x - myPoint.utm.x;
+            const double dy = y - myPoint.utm.y;
+            if (dx * dx + dy * dy < cellSize2)
+            {
+                myMap->value[row][col] = 0.f;
+                return;
+            }
+
+            float maxDeltaZ = 0.f;
+            if (z < zPoint)
+            {
+                const float maxAlong = std::max(parentMax, demPoint);
+                if (maxAlong != NO_VALUE)
+                    maxDeltaZ = maxAlong - z;
+            }
+            else
+            {
+                maxDeltaZ = pathMax[index(row, col)] - zPoint;
+            }
+
+            myMap->value[row][col] = std::max(0.f, maxDeltaZ);
+        };
+
+        // Rings that intersect the grid (myPoint may be outside)
+        const int minRing = std::max({0, -rowP, rowP - (nrRows - 1), -colP, colP - (nrCols - 1)});
+        const int maxRing = std::max({std::abs(rowP), std::abs(rowP - (nrRows - 1)),
+                                      std::abs(colP), std::abs(colP - (nrCols - 1))});
+
+        for (int ring = minRing; ring <= maxRing; ++ring)
+        {
+            const int col0 = std::max(colP - ring, 0);
+            const int col1 = std::min(colP + ring, nrCols - 1);
+
+            // Top side (includes top corners)
+            const int topRow = rowP - ring;
+            if (topRow >= 0 && topRow < nrRows)
+            {
+                for (int col = col0; col <= col1; ++col)
+                    processCell(topRow, col, ring);
+            }
+
+            // Bottom side (includes bottom corners)
+            const int botRow = rowP + ring;
+            if (ring > 0 && botRow >= 0 && botRow < nrRows)
+            {
+                for (int col = col0; col <= col1; ++col)
+                    processCell(botRow, col, ring);
+            }
+
+            // Left and right sides (excluding corners)
+            const int leftCol = colP - ring;
+            const int rightCol = colP + ring;
+            const bool hasLeft = (leftCol >= 0 && leftCol < nrCols);
+            const bool hasRight = (ring > 0 && rightCol >= 0 && rightCol < nrCols);
+
+            if (hasLeft || hasRight)
+            {
+                const int row0 = std::max(rowP - ring + 1, 0);
+                const int row1 = std::min(rowP + ring - 1, nrRows - 1);
+                for (int row = row0; row <= row1; ++row)
+                {
+                    if (hasLeft)  processCell(row, leftCol, ring);
+                    if (hasRight) processCell(row, rightCol, ring);
+                }
+            }
+        }
+
+        updateMinMaxRasterGrid(myMap);
+        return true;
+    }
+
+
     double closestDistanceFromGrid(const Crit3DPoint &myPoint, const gis::Crit3DRasterGrid& dem)
     {
         float demValue = gis::getValueFromXY(dem, myPoint.utm.x, myPoint.utm.y);
@@ -1786,23 +1962,20 @@ namespace gis
                       const gis::Crit3DRasterHeader& newHeader, aggregationMethod elab,
                       float threshold)
     {
-        if (newGrid == nullptr || newGrid == &oldGrid || ! oldGrid.isLoaded)
+        if (newGrid == nullptr || newGrid == &oldGrid || !oldGrid.isLoaded)
             return false;
 
-        if (newHeader.cellSize <= 0. || oldGrid.header.cellSize <= 0.)
+        if (newHeader.cellSize <= 0.0 || oldGrid.header.cellSize <= 0.0)
             return false;
 
         const double resampleFactor = newHeader.cellSize / oldGrid.header.cellSize;
-
-        // aggregation methods are used only when the new cell is bigger than the old one
-        if (resampleFactor > 1. && elab != aggrCenter && elab != aggrAverage
-             && elab != aggrMedian && elab != aggrPrevailing)
+        if (resampleFactor > 1.0 && elab != aggrCenter && elab != aggrAverage
+            && elab != aggrMedian && elab != aggrPrevailing)
             return false;
 
-        if (! newGrid->initializeGrid(newHeader))
+        if (!newGrid->initializeGrid(newHeader))
             return false;
 
-        // for safety
         newGrid->header.invCellSize = 1.0 / newGrid->header.cellSize;
 
         const int nrRows = newGrid->header.nrRows;
@@ -1810,88 +1983,78 @@ namespace gis
         const float newFlag = newGrid->header.flag;
         const float oldFlag = oldGrid.header.flag;
 
+        // Passo pari >= 2*ceil(resampleFactor): evita di cadere sui bordi esatti nelle aggregazioni 2x2
+        const int baseSteps = std::max(1, static_cast<int>(std::ceil(resampleFactor - 1e-6)));
+        const int nrStep = baseSteps * 2;
+        const double step = newGrid->header.cellSize / nrStep;
+        const double halfOffset = -0.5 * newGrid->header.cellSize + 0.5 * step;
+
+        std::vector<float> values;
+        if (resampleFactor > 1.0 && elab != aggrCenter)
+            values.reserve(static_cast<size_t>(nrStep) * static_cast<size_t>(nrStep));
+
         for (int row = 0; row < nrRows; ++row)
+        {
             for (int col = 0; col < nrCols; ++col)
             {
-                // initialize
                 newGrid->value[row][col] = newFlag;
-                float value = NODATA;
+                float outVal = NODATA;
 
-                if (resampleFactor <= 1. || elab == aggrCenter)
+                if (resampleFactor <= 1.0 || elab == aggrCenter)
                 {
                     double x, y;
                     newGrid->getXY(row, col, x, y);
                     int tmpRow, tmpCol;
                     oldGrid.getRowCol(x, y, tmpRow, tmpCol);
 
-                    if (! gis::isOutOfGridRowCol(tmpRow, tmpCol, oldGrid))
+                    if (!oldGrid.isOutOfGrid(tmpRow, tmpCol))
                     {
                         const float tmpValue = oldGrid.value[tmpRow][tmpCol];
-                        if (! isEqual(tmpValue, oldFlag))
-                            value = tmpValue;
+                        if (!isEqual(tmpValue, oldFlag) && !isEqual(tmpValue, NODATA))
+                            outVal = tmpValue;
                     }
                 }
                 else
                 {
-                    const int nrStep = int(floor(resampleFactor)) + 1;
-                    const double step = newGrid->header.cellSize / nrStep;
-                    const double halfStep = step * 0.5;
-
                     double x0, y0;
                     newGrid->getXY(row, col, x0, y0);
+                    const double xll = x0 + halfOffset;
+                    const double yll = y0 + halfOffset;
 
-                    const double xll = x0 - (newGrid->header.cellSize / 2) + halfStep;
-                    const double yll = y0 - (newGrid->header.cellSize / 2) + halfStep;
+                    values.clear();
+                    const int maxNrValues = nrStep * nrStep;
 
-                    std::vector<float> values;
-                    int maxNrValues = 0;
-                    for (int i = 0; i < nrStep; i++)
+                    for (int i = 0; i < nrStep; ++i)
                     {
                         const double x = xll + step * i;
-                        for (int j = 0; j < nrStep; j++)
+                        for (int j = 0; j < nrStep; ++j)
                         {
                             const double y = yll + step * j;
-                            float tmpValue = gis::getValueFromXY(oldGrid, x, y);
-
-                            if (! isEqual(tmpValue, oldGrid.header.flag))
-                            {
+                            const float tmpValue = oldGrid.getValueFromXY(x, y);
+                            if (!isEqual(tmpValue, oldFlag) && !isEqual(tmpValue, NODATA))
                                 values.push_back(tmpValue);
-                            }
-                            maxNrValues++;
                         }
                     }
 
-                    int nrValues = (int)values.size();
-
-                    if (maxNrValues > 0)
+                    int nrValues = static_cast<int>(values.size());
+                    if (nrValues > 0 && (static_cast<float>(nrValues) / static_cast<float>(maxNrValues)) >= threshold)
                     {
-                        if ((float(nrValues) / float(maxNrValues)) > threshold)
-                        {
-                            if (elab == aggrAverage)
-                                value = statistics::mean(values);
-                            else if (elab == aggrMedian)
-                                value = sorting::percentile(values, nrValues, 50, true);
-                            else if (elab == aggrPrevailing)
-                            {
-                                const int nrMissing = maxNrValues - nrValues;
-                                if (nrMissing < nrValues)
-                                {
-                                    value = prevailingValue(values);
-                                }
-                            }
-                        }
+                        if (elab == aggrAverage)
+                            outVal = statistics::mean(values);
+                        else if (elab == aggrMedian)
+                            outVal = sorting::percentile(values, nrValues, 50, true);
+                        else if (elab == aggrPrevailing)
+                            outVal = prevailingValue(values);
                     }
                 }
 
-                if (! isEqual(value, NODATA))
-                {
-                    newGrid->value[row][col] = value;
-                }
+                if (!isEqual(outVal, NODATA))
+                    newGrid->value[row][col] = outVal;
             }
+        }
 
         gis::updateMinMaxRasterGrid(newGrid);
         newGrid->isLoaded = true;
-
         return true;
     }
 
@@ -2233,29 +2396,26 @@ namespace gis
             return false;
 
         // Convert bounding-box corners from geographic to UTM coordinates
-        gis::Crit3DUtmPoint p1, p2;
+        const Crit3DGeoPoint corners[4] = {
+            topLeft, bottomRight,
+            Crit3DGeoPoint(topLeft.latitude, bottomRight.longitude),
+            Crit3DGeoPoint(bottomRight.latitude, topLeft.longitude) };
 
-        gis::getUtmFromLatLon(zoneNumber, topLeft, &p1);
-        gis::getUtmFromLatLon(zoneNumber, bottomRight, &p2);
-
-        // Convert UTM coordinates to raster row/column
-        int row1, col1, row2, col2;
-
-        inputRaster->getRowCol(p1.x, p1.y, row1, col1);
-        inputRaster->getRowCol(p2.x, p2.y, row2, col2);
-
-        // Normalize row/column order
-        int firstRow = std::min(row1, row2);
-        int lastRow  = std::max(row1, row2);
-        int firstCol = std::min(col1, col2);
-        int lastCol  = std::max(col1, col2);
+        int firstRow = INT_MAX, lastRow = INT_MIN, firstCol = INT_MAX, lastCol = INT_MIN;
+        for (const auto& corner : corners)
+        {
+            Crit3DUtmPoint p;
+            getUtmFromLatLon(zoneNumber, corner, &p);
+            int row, col;
+            inputRaster->getRowCol(p.x, p.y, row, col);
+            firstRow = std::min(firstRow, row);  lastRow = std::max(lastRow, row);
+            firstCol = std::min(firstCol, col);  lastCol = std::max(lastCol, col);
+        }
 
         // Check whether the bounding box intersects the raster
         if (lastRow < 0 || firstRow >= inHeader.nrRows ||
             lastCol < 0 || firstCol >= inHeader.nrCols)
-        {
             return false;
-        }
 
         // Limit the bounding box to the input raster
         firstRow = std::clamp(firstRow, 0, inHeader.nrRows - 1);
@@ -2374,7 +2534,11 @@ namespace gis
         outHeader.llCorner.x = inHeader.llCorner.x + col0 * inHeader.cellSize;
         outHeader.llCorner.y = inHeader.llCorner.y + (inHeader.nrRows - row1 - 1) * inHeader.cellSize;
 
-        outputRaster->initializeGrid(outHeader);
+        if (! outputRaster->initializeGrid(outHeader))
+        {
+            errorStr = "Memory error.";
+            return false;
+        }
 
         // copy values
         for (int r = 0; r < newRows; ++r)

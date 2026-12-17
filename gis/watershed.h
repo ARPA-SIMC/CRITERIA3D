@@ -3,28 +3,16 @@
 
     #include "gis.h"
 
-    struct D8Cell
-    {
-        int row = -1;
-        int col = -1;
-
-        bool isValid() const
-        {
-            return row >= 0 && col >= 0;
-        }
-    };
-
-    struct Cell
-    {
-        int row;
-        int col;
-    };
-
-
     namespace gis
     {
-        bool cleanBasin(const Crit3DRasterGrid& dem, Crit3DRasterGrid& basinMask,
-                        double xClosure, double yClosure);
+        bool cleanBasin(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
+                    double xClosure, double yClosure, int snapRadius, std::string &errorStr);
+
+        bool extractBasin(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
+                      double xClosure, double yClosure, std::string &errorStr);
+
+        bool extractBasin_singleStep(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
+                                     double xClosure, double yClosure, std::string& errorStr);
 
         void cleanBasin_simple(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
                                double xClosure, double yClosure);
@@ -33,11 +21,9 @@
 
         bool addTerrainDepressions(const Crit3DRasterGrid& dem, Crit3DRasterGrid& basinRaster);
 
-        bool extractBasin_singleStep(Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
-                                     double xClosure, double yClosure, std::string& errorStr);
-
-        bool extractBasin(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
-                          double xClosure, double yClosure, std::string &errorStr);
+        bool breachDepressions(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputDem, float maxBreachDepth,
+                               int maxBreachLength, float minElevation, Crit3DRasterGrid* breachMap,
+                               int& nrBreached, int& nrNotBreached, std::string& errorStr);
     }
 
 

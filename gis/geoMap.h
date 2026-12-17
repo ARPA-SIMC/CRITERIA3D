@@ -1,10 +1,12 @@
 #ifndef GEOMAP_H
 #define GEOMAP_H
 
+    #include <cmath>
+    #include <cstdlib>
+
     #ifndef GIS_H
         #include "gis.h"
     #endif
-    #include <cmath>
 
     namespace gis
     {
@@ -33,10 +35,10 @@
                 :v0(v0_), v1(v1_) {}
 
             double width() const
-            { return fabs(v1.x - v0.x); }
+            { return std::fabs(v1.x - v0.x); }
 
             double height() const
-            { return fabs(v1.y - v0.y); }
+            { return std::fabs(v1.y - v0.y); }
         };
 
         class Crit3DPixelWindow
@@ -50,10 +52,10 @@
                 :v0(v0_), v1(v1_) {}
 
             int width() const
-            { return abs(v1.x - v0.x); }
+            { return std::abs(v1.x - v0.x); }
 
             int height() const
-            { return abs(v1.y - v0.y); }
+            { return std::abs(v1.y - v0.y); }
         };
 
         class Crit3DGeoMap

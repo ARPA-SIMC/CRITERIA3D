@@ -26,6 +26,8 @@
 
 #include "geoMap.h"
 #include <utility>
+#include <algorithm>
+#include <climits>
 
 namespace gis
 {
@@ -53,18 +55,35 @@ namespace gis
     bool getUtmWindow(const Crit3DLatLonHeader& latLonHeader, const Crit3DRasterHeader& utmHeader,
                       const Crit3DRasterWindow& latLonWindow, Crit3DRasterWindow* utmWindow, int utmZone)
     {
-        Crit3DGeoPoint geoPoint[2];
-        Crit3DUtmPoint utmPoint[2];
+        if (utmWindow == nullptr)
+            return false;
 
-        getLatLonFromRowCol(latLonHeader, latLonWindow.v[0], &(geoPoint[0]));
-        getUtmFromLatLon(utmZone, geoPoint[0], &(utmPoint[0]));
-        getRowColFromXY(utmHeader, utmPoint[0], &(utmWindow->v[0]));
+        // the four corner cells of the lat/lon window
+        Crit3DRasterCell corners[4];
+        corners[0] = latLonWindow.v[0];
+        corners[1] = latLonWindow.v[1];
+        corners[2].row = latLonWindow.v[0].row;   corners[2].col = latLonWindow.v[1].col;
+        corners[3].row = latLonWindow.v[1].row;   corners[3].col = latLonWindow.v[0].col;
 
-        getLatLonFromRowCol(latLonHeader, latLonWindow.v[1], &(geoPoint[1]));
-        getUtmFromLatLon(utmZone, geoPoint[1], &(utmPoint[1]));
-        getRowColFromXY(utmHeader, utmPoint[1], &(utmWindow->v[1]));
+        int row0 = INT_MAX, row1 = INT_MIN, col0 = INT_MAX, col1 = INT_MIN;
+        for (const Crit3DRasterCell& cell : corners)
+        {
+            Crit3DGeoPoint geoPoint;
+            Crit3DUtmPoint utmPoint;
+            Crit3DRasterCell utmCell;
 
-        return true;
+            getLatLonFromRowCol(latLonHeader, cell, &geoPoint);
+            getUtmFromLatLon(utmZone, geoPoint, &utmPoint);
+            getRowColFromXY(utmHeader, utmPoint, &utmCell);
+
+            row0 = std::min(row0, utmCell.row);   row1 = std::max(row1, utmCell.row);
+            col0 = std::min(col0, utmCell.col);   col1 = std::max(col1, utmCell.col);
+        }
+
+        *utmWindow = Crit3DRasterWindow(row0, col0, row1, col1);
+
+        // false if the window does not intersect the UTM grid
+        return ! (row1 < 0 || row0 >= utmHeader.nrRows || col1 < 0 || col0 >= utmHeader.nrCols);
     }
 
 }
