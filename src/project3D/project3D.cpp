@@ -861,7 +861,8 @@ bool Project3D::setLateralBoundary()
     {
         for (int col = 0; col < boundaryMap.header.nrCols; col++)
         {
-            if (gis::isBoundaryRunoff(indexMap[0], DEM, *(radiationMaps->aspectMap), row, col))
+            if (gis::isBoundaryRunoff(indexMap[0], DEM, *(radiationMaps->aspectMap),
+                                      *(radiationMaps->slopeMap), row, col))
             {
                 boundaryMap.value[row][col] = BOUNDARY_RUNOFF;
             }
