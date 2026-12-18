@@ -6654,7 +6654,7 @@ bool Project::computeResidualsAndStatisticsGlocalDetrending(meteoVariable myVar,
         interpolationSettings.pushMacroAreaNumber(k);
 
         if (! computeResidualsGlocalDetrending(myVar, myArea, elevationPos, meteoPoints, interpolationPoints,
-                                                 interpolationSettings, meteoSettings, true, true))
+                                                 interpolationSettings, meteoSettings, true, false))
             return false;
 
         if (! computeStatisticsGlocalCrossValidation(myArea))
