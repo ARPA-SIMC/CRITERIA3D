@@ -1,7 +1,7 @@
 /*!
     \file watershed.cpp
 
-    \abstract functions to extract and remove spikes of river basins
+    \abstract watershed delineation (priority-flood + D8) and DEM conditioning (depression breaching)
 
     \copyright
     This file is part of CRITERIA3D.
@@ -52,24 +52,44 @@ namespace
 namespace gis
 {
     /*!
-     * \brief extractBasin
-     * extract a basin from a digital terrain model, starting from the closure point (x, y)
+     * \brief extractBasin_old
+     * extracts a basin with the old method (upstream growth + cleaning),
+     * repeated up to 3 times or until the basin no longer changes
      */
-    bool extractBasin(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
+    bool extractBasin_old(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
                       double xClosure, double yClosure, std::string& errorStr)
     {
-        // initialize basin raster with dem
-        Crit3DRasterGrid basinRaster;
-        basinRaster.copyGrid(dem);
+        errorStr.clear();
 
-        int nrExtraction = 3;
-        for (int i = 0; i < nrExtraction; i++)
+        if (!dem.isLoaded || dem.value == nullptr)
         {
-            if (! extractBasin_singleStep(basinRaster, outputRaster, xClosure, yClosure, errorStr))
+            errorStr = "DEM is not loaded.";
+            return false;
+        }
+
+        constexpr int nrExtraction = 3;
+        Crit3DRasterGrid stepInput;
+
+        for (int i = 0; i < nrExtraction; ++i)
+        {
+            const Crit3DRasterGrid& currentDem = (i == 0) ? dem : stepInput;
+            const size_t validBefore = countValidCells(currentDem);
+
+            if (!extractBasin_singleStep(currentDem, outputRaster, xClosure, yClosure, errorStr))
                 return false;
 
-            if (i < nrExtraction-1)
-                basinRaster.copyGrid(outputRaster);
+            const size_t validAfter = countValidCells(outputRaster);
+            if (validAfter == validBefore)
+                break;
+
+            if (i < nrExtraction - 1)
+            {
+                if (!stepInput.copyGrid(outputRaster))
+                {
+                    errorStr = "Memory error: copy basin raster.";
+                    return false;
+                }
+            }
         }
 
         return true;
@@ -77,244 +97,55 @@ namespace gis
 
 
     /*!
-     * \brief extractBasin_singleStep
-     * extract a basin from a digital terrain model, starting from the closure point (xClosure, yClosure)
-     */
-    bool extractBasin_singleStep(const Crit3DRasterGrid &dem, Crit3DRasterGrid& outputRaster,
+    * \brief extractBasin_singleStep
+    * extract a basin from a digital terrain model
+    * starting from the closure point (xClosure, yClosure)
+    */
+    bool extractBasin_singleStep(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
                                  double xClosure, double yClosure, std::string& errorStr)
     {
-        if (! dem.isLoaded)
+        errorStr.clear();
+
+        if (! dem.isLoaded || dem.value == nullptr)
+        {
+            errorStr = "DEM is not loaded.";
             return false;
+        }
+
+        const float demFlag = dem.header.flag;
+        const int nrRows = dem.header.nrRows;
+        const int nrCols = dem.header.nrCols;
 
         // check closure point
-        const float refValue = dem.getValueFromXY(xClosure, yClosure);
-        if (isEqual(refValue, dem.header.flag))
-            return false;
+        int rowClosure, colClosure;
+        dem.getRowCol(xClosure, yClosure, rowClosure, colClosure);
 
-        const float threshold = float(dem.header.cellSize * 0.001);
+        if (dem.isOutOfGrid(rowClosure, colClosure) || isEqual(dem.value[rowClosure][colClosure], demFlag))
+        {
+            errorStr = "Wrong closure point.";
+            return false;
+        }
+
+        const float refValue = dem.value[rowClosure][colClosure];
+
+        // vertical tolerance [m]: proportional to the cell size
+        const float threshold = float(dem.header.cellSize * 0.01);
 
         // initialize new raster (basin)
         Crit3DRasterGrid basinRaster;
-        basinRaster.initializeGrid(dem.header);
+        if (! basinRaster.initializeGrid(dem.header))
+        {
+            errorStr = "Memory error: basin raster.";
+            return false;
+        }
+        const float flag = basinRaster.header.flag;
 
-        // set first value
-        int rowClosure, colClosure;
-        dem.getRowCol(xClosure, yClosure, rowClosure, colClosure);
         basinRaster.value[rowClosure][colClosure] = refValue;
 
-        // initialize queue
-        std::vector<int> rowList, colList, newRowList, newColList;
-        rowList.push_back(rowClosure);
-        colList.push_back(colClosure);
-
-        // *** step 1: adds points with higher topographic elevation
-
+        // *** step 1: adds points with higher topographic elevation (window of +- side cells)
         const int side = 5;
-        const float flag = basinRaster.header.flag;
-
-        while (! rowList.empty())
-        {
-            for (size_t i=0; i < rowList.size(); ++i)
-            {
-                const int row = rowList[i];
-                const int col = colList[i];
-                const float currentElevation = basinRaster.value[row][col];
-                if (! isEqual(currentElevation, flag))
-                {
-                    for (int r = -side; r <= side; r++)
-                    {
-                        for (int c = -side; c <= side; c++)
-                        {
-                            if (r != 0 || c != 0)
-                            {
-                                const float rasterValue = dem.getValueFromRowCol(row+r, col+c);
-                                if (isEqual(rasterValue, dem.header.flag) || rasterValue < refValue)
-                                    continue;
-
-                                if (rasterValue > (currentElevation - threshold))
-                                {
-                                    const float basinValue = basinRaster.getValueFromRowCol(row+r, col+c);
-                                    if (isEqual(basinValue, flag))
-                                    {
-                                        newRowList.push_back(row+r);
-                                        newColList.push_back(col+c);
-                                        basinRaster.value[row+r][col+c] = rasterValue;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            rowList.swap(newRowList);
-            colList.swap(newColList);
-            newRowList.clear();
-            newColList.clear();
-        }
-
-        rowList.clear();
-        colList.clear();
-
-        // *** step 2: add terrain depressions
-
-        addTerrainDepressions(dem, basinRaster);
-
-        // *** step 3: clean the basin
-
-        // 3.1) remove points relating to other basins
-        cleanBasin_simple(dem, basinRaster, xClosure, yClosure);
-
-        // 3.2) remove disconnected areas
-        removeDisconnectedAreas(basinRaster, rowClosure, colClosure);
-
-        // 3.3) delete empty frames and copy the output raster
-        if (! resizeRasterCutEmptyFrame(&basinRaster, &outputRaster, errorStr))
-            return false;
-
-        return true;
-    }
-
-
-    /*!
-    * \brief addTerrainDepressions
-    * add terrain depressions to a extracted basin
-    * warning: basinRaster and dem must have the same header
-    */
-    bool addTerrainDepressions(const Crit3DRasterGrid& dem, Crit3DRasterGrid& basinRaster)
-    {
-        if (basinRaster.header.nrRows != dem.header.nrRows ||
-            basinRaster.header.nrCols != dem.header.nrCols)
-        {
-            return false;
-        }
-
-        const float flag = basinRaster.header.flag;
-
-        // initialize queue
-        std::vector<int> rowList, colList, newRowList, newColList;
-
-        // mark all empty cells on the border
-        for (int row = 0; row < basinRaster.header.nrRows; row++)
-        {
-            // left and right edge
-            if (isEqual(basinRaster.value[row][0], flag))
-            {
-                rowList.push_back(row);
-                colList.push_back(0);
-            }
-            if (isEqual(basinRaster.value[row][basinRaster.header.nrCols-1], flag))
-            {
-                rowList.push_back(row);
-                colList.push_back(basinRaster.header.nrCols-1);
-            }
-        }
-
-        for (int col = 0; col < basinRaster.header.nrCols; col++)
-        {
-            // top and bottom edge
-            if (isEqual(basinRaster.value[0][col], flag))
-            {
-                rowList.push_back(0);
-                colList.push_back(col);
-            }
-            if (isEqual(basinRaster.value[basinRaster.header.nrRows-1][col], flag))
-            {
-                rowList.push_back(basinRaster.header.nrRows-1);
-                colList.push_back(col);
-            }
-        }
-
-        // flood-fill all empty cells connected to borders
-        gis::Crit3DRasterGrid boundariesRaster;
-        boundariesRaster.initializeGrid(basinRaster.header);
-
-        for (size_t i=0; i < rowList.size(); ++i)
-        {
-            boundariesRaster.value[rowList[i]][colList[i]] = 1;
-        }
-
-        while (! rowList.empty())
-        {
-            for (size_t i=0; i < rowList.size(); ++i)
-            {
-                const int row = rowList[i];
-                const int col = colList[i];
-                for (int r = -1; r <= 1; r++)
-                {
-                    for (int c = -1; c <= 1; c++)
-                    {
-                        if (r != 0 || c != 0)
-                        {
-                            if (! basinRaster.isOutOfGrid(row+r, col+c))
-                            {
-                                if (isEqual(basinRaster.value[row+r][col+c], flag))
-                                {
-                                    const float boundaryValue = boundariesRaster.value[row+r][col+c];
-                                    if (isEqual(boundaryValue, boundariesRaster.header.flag))
-                                    {
-                                        newRowList.push_back(row+r);
-                                        newColList.push_back(col+c);
-                                        boundariesRaster.value[row+r][col+c] = 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            rowList.swap(newRowList);
-            colList.swap(newColList);
-            newRowList.clear();
-            newColList.clear();
-        }
-
-        // adds terrain depressions
-        for (int row = 0; row < basinRaster.header.nrRows; row++)
-        {
-            for (int col = 0; col < basinRaster.header.nrCols; col++)
-            {
-                const float basinValue = basinRaster.value[row][col];
-                const float boundaryValue = boundariesRaster.value[row][col];
-                if (isEqual(basinValue, flag) && isEqual(boundaryValue, boundariesRaster.header.flag))
-                {
-                    basinRaster.value[row][col] = dem.value[row][col];
-                }
-            }
-        }
-
-        return true;
-    }
-
-
-    /*!
-    * \brief removeDisconnected
-    * keeps only the connected component of raster containing the closure point
-    */
-    void removeDisconnectedAreas(Crit3DRasterGrid& basinRaster, int rowClosure, int colClosure)
-    {
-        const float flag = basinRaster.header.flag;
-
-        // safety check
-        if (basinRaster.isOutOfGrid(rowClosure, colClosure))
-            return;
-
-        if (isEqual(basinRaster.value[rowClosure][colClosure], flag))
-            return;
-
-        // raster of connected cells
-        Crit3DRasterGrid connectedRaster;
-        connectedRaster.initializeGrid(basinRaster.header);
-
-        // flood-fill queue
-        std::vector<int> rowList, colList;
+        std::vector<int> rowList{rowClosure}, colList{colClosure};
         std::vector<int> newRowList, newColList;
-
-        rowList.push_back(rowClosure);
-        colList.push_back(colClosure);
-
-        connectedRaster.value[rowClosure][colClosure] = 1;
 
         while (! rowList.empty())
         {
@@ -322,57 +153,220 @@ namespace gis
             {
                 const int row = rowList[i];
                 const int col = colList[i];
+                const float currentElevation = basinRaster.value[row][col];
 
-                for (int r = -1; r <= 1; ++r)
+                // window limited to the grid: no bound checks inside
+                const int r0 = std::max(row - side, 0), r1 = std::min(row + side, nrRows - 1);
+                const int c0 = std::max(col - side, 0), c1 = std::min(col + side, nrCols - 1);
+
+                for (int r = r0; r <= r1; ++r)
                 {
-                    for (int c = -1; c <= 1; ++c)
+                    const float* demRow = dem.value[r];
+                    float* basinRow = basinRaster.value[r];
+
+                    for (int c = c0; c <= c1; ++c)
                     {
-                        if (r == 0 && c == 0)
+                        const float z = demRow[c];
+                        if (isEqual(z, demFlag) || z < refValue || z <= currentElevation - threshold)
                             continue;
 
-                        const int newRow = row + r;
-                        const int newCol = col + c;
-
-                        if (basinRaster.isOutOfGrid(newRow, newCol))
-                            continue;
-
-                        // must belong to basin
-                        if (isEqual(basinRaster.value[newRow][newCol], flag))
-                            continue;
-
-                        // already visited
-                        if (isEqual(connectedRaster.value[newRow][newCol], 1))
-                            continue;
-
-                        connectedRaster.value[newRow][newCol] = 1;
-
-                        newRowList.push_back(newRow);
-                        newColList.push_back(newCol);
+                        if (isEqual(basinRow[c], flag))
+                        {
+                            basinRow[c] = z;
+                            newRowList.push_back(r);
+                            newColList.push_back(c);
+                        }
                     }
                 }
             }
 
             rowList.swap(newRowList);
             colList.swap(newColList);
-
             newRowList.clear();
             newColList.clear();
         }
 
-        // remove disconnected islands
-        for (int row = 0; row < basinRaster.header.nrRows; ++row)
+        // *** step 2: add terrain depressions
+        if (! addTerrainDepressions(dem, basinRaster))
         {
-            for (int col = 0; col < basinRaster.header.nrCols; ++col)
+            errorStr = "Error in adding terrain depressions.";
+            return false;
+        }
+
+        // *** step 3: clean the basin
+        // 3.1) remove points relating to other basins
+        if (! cleanBasin_simple(dem, basinRaster, xClosure, yClosure))
+        {
+            errorStr = "Error in cleaning the basin.";
+            return false;
+        }
+
+        // 3.2) remove disconnected areas
+        if (! removeDisconnectedAreas(basinRaster, rowClosure, colClosure))
+        {
+            errorStr = "The closure point has been removed from the basin.";
+            return false;
+        }
+
+        // 3.3) delete empty frames and copy the output raster
+        return resizeRasterCutEmptyFrame(&basinRaster, &outputRaster, errorStr);
+    }
+
+
+    /*!
+    * \brief addTerrainDepressions
+    * adds to the basin the empty cells enclosed by the basin (terrain depressions):
+    * the empty cells connected to the raster edge (4-connectivity) are outside,
+    * the other empty cells take the DEM value
+    * warning: basinRaster and DEM must have the same header
+    */
+    bool addTerrainDepressions(const Crit3DRasterGrid& dem, Crit3DRasterGrid& basinRaster)
+    {
+        if (! dem.isLoaded || ! basinRaster.isLoaded
+            || dem.value == nullptr || basinRaster.value == nullptr)
+            return false;
+
+        if (basinRaster.header.nrRows != dem.header.nrRows ||
+            basinRaster.header.nrCols != dem.header.nrCols)
+            return false;
+
+        const int nrRows = basinRaster.header.nrRows;
+        const int nrCols = basinRaster.header.nrCols;
+        const float flag = basinRaster.header.flag;
+        const float demFlag = dem.header.flag;
+
+        auto getIndex = [nrCols](int row, int col) { return size_t(row) * size_t(nrCols) + size_t(col); };
+        auto isEmpty = [&](int row, int col) { return isEqual(basinRaster.value[row][col], flag); };
+
+        std::vector<uint8_t> isOutside(size_t(nrRows) * size_t(nrCols), 0);
+        std::vector<size_t> stack;
+
+        auto addSeed = [&](int row, int col)
+        {
+            const size_t i = getIndex(row, col);
+            if (isEmpty(row, col) && ! isOutside[i])
             {
-                if (! isEqual(basinRaster.value[row][col], flag))
+                isOutside[i] = 1;
+                stack.push_back(i);
+            }
+        };
+
+        // seeds: empty cells on the raster edge
+        for (int row = 0; row < nrRows; ++row)
+        {
+            addSeed(row, 0);
+            addSeed(row, nrCols - 1);
+        }
+        for (int col = 0; col < nrCols; ++col)
+        {
+            addSeed(0, col);
+            addSeed(nrRows - 1, col);
+        }
+
+        // flood fill of the empty cells connected to the edge (4-connectivity:
+        // the basin is 8-connected, so its complement must be 4-connected)
+        static const int dr4[4] = {-1, 1, 0, 0};
+        static const int dc4[4] = { 0, 0, -1, 1};
+
+        while (! stack.empty())
+        {
+            const size_t i = stack.back();
+            stack.pop_back();
+            const int row = int(i / nrCols);
+            const int col = int(i % nrCols);
+
+            for (int k = 0; k < 4; ++k)
+            {
+                const int nr = row + dr4[k];
+                const int nc = col + dc4[k];
+                if (! basinRaster.isOutOfGrid(nr, nc))
+                    addSeed(nr, nc);
+            }
+        }
+
+        // enclosed empty cells: terrain depressions (only valid DEM values)
+        for (int row = 0; row < nrRows; ++row)
+            for (int col = 0; col < nrCols; ++col)
+            {
+                if (! isEmpty(row, col) || isOutside[getIndex(row, col)])
+                    continue;
+
+                const float z = dem.value[row][col];
+                if (! isEqual(z, demFlag))
+                    basinRaster.value[row][col] = z;
+            }
+
+        return true;
+    }
+
+
+    /*!
+    * \brief removeDisconnectedAreas
+    * keeps only the connected area (8-connectivity) of the raster that contains the closure point
+    * \return false if the closure point is out of grid or on a nodata cell
+    */
+    bool removeDisconnectedAreas(Crit3DRasterGrid& basinRaster, int rowClosure, int colClosure)
+    {
+        if (! basinRaster.isLoaded || basinRaster.value == nullptr)
+            return false;
+
+        const int nrRows = basinRaster.header.nrRows;
+        const int nrCols = basinRaster.header.nrCols;
+        const float flag = basinRaster.header.flag;
+
+        auto isValid = [&](int row, int col)
+        {
+            return ! basinRaster.isOutOfGrid(row, col) && ! isEqual(basinRaster.value[row][col], flag);
+        };
+
+        if (! isValid(rowClosure, colClosure))
+            return false;
+
+        auto getIndex = [nrCols](int row, int col)
+        {
+            return size_t(row) * size_t(nrCols) + size_t(col);
+        };
+
+        const size_t nrCells = size_t(nrRows) * size_t(nrCols);
+
+        // flood fill from the closure point
+        std::vector<uint8_t> isConnected(nrCells, 0);
+        std::vector<size_t> stack;
+
+        isConnected[getIndex(rowClosure, colClosure)] = 1;
+        stack.push_back(getIndex(rowClosure, colClosure));
+
+        while (! stack.empty())
+        {
+            const size_t i = stack.back();
+            stack.pop_back();
+
+            const int row = int(i / nrCols);
+            const int col = int(i % nrCols);
+
+            for (int k = 0; k < 8; ++k)
+            {
+                const int nr = row + D8_DR[k];
+                const int nc = col + D8_DC[k];
+                if (! isValid(nr, nc))
+                    continue;
+
+                const size_t j = getIndex(nr, nc);
+                if (! isConnected[j])
                 {
-                    if (! isEqual(connectedRaster.value[row][col], 1))
-                    {
-                        basinRaster.value[row][col] = flag;
-                    }
+                    isConnected[j] = 1;
+                    stack.push_back(j);
                 }
             }
         }
+
+        // remove the disconnected islands
+        for (int row = 0; row < nrRows; ++row)
+            for (int col = 0; col < nrCols; ++col)
+                if (! isConnected[getIndex(row, col)])
+                    basinRaster.value[row][col] = flag;
+
+        return true;
     }
 
 
@@ -380,9 +374,9 @@ namespace gis
     * \brief cleanBasin_simple
     * removes the cells whose descent path leaves the basin.
     *
-    * Each cell descends towards its lowest neighbour (strictly lower). The descent stops:
+    * Each cell descends towards its steepest D8 neighbour (strictly lower). The descent stops:
     * - near the closure point (distance <= 2 cells): the cell is kept;
-    * - in a depression (no lower neighbour, e.g. a lake or a pit), wherever it is: the cell is kept;
+    * - in a depression or a flat area (no lower neighbour), wherever it is: the cell is kept;
     * - when it enters a cell outside the basin: the cell is removed.
     *
     * The path from a cell depends only on the DEM, so the result of each cell is computed once
@@ -390,17 +384,17 @@ namespace gis
     * The result does not depend on the scan order.
     * warning: DEM and outputRaster must have the same header
     */
-    void cleanBasin_simple(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
+    bool cleanBasin_simple(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
                            double xClosure, double yClosure)
     {
         const int nrRows = outputRaster.header.nrRows;
         const int nrCols = outputRaster.header.nrCols;
 
         if (outputRaster.value == nullptr || dem.value == nullptr || nrRows <= 0 || nrCols <= 0)
-            return;
+            return false;
 
         if (dem.header.nrRows != nrRows || dem.header.nrCols != nrCols)
-            return;
+            return false;
 
         const float flag = outputRaster.header.flag;
         const float demFlag = dem.header.flag;
@@ -411,7 +405,7 @@ namespace gis
 
         const size_t nrCells = size_t(nrRows) * size_t(nrCols);
 
-        // basin mask at the start (it is not modified during the computation)
+        // basin mask at the start (it is not modified during the computation)        
         std::vector<uint8_t> isInBasin(nrCells, 0);
         for (int row = 0; row < nrRows; ++row)
             for (int col = 0; col < nrCols; ++col)
@@ -426,31 +420,37 @@ namespace gis
             dem.getXY(row, col, x, y);
             const double dx = x - xClosure;
             const double dy = y - yClosure;
+
             return (dx * dx + dy * dy) <= threshold2;
         };
 
-        // lowest neighbour strictly lower than refValue (first one in scan order, as before)
-        auto lowestNeighbour = [&](int row, int col, float refValue, int& nextRow, int& nextCol) -> bool
+        // steepest D8 neighbour strictly lower than refValue
+        auto steepestNeighbour = [&](int row, int col, float refValue, int& nextRow, int& nextCol) -> bool
         {
-            bool isFound = false;
-            for (int r = -1; r <= 1; r++)
-            {
-                for (int c = -1; c <= 1; c++)
-                {
-                    if (r == 0 && c == 0)
-                        continue;
+            double bestSlope = 0.0;
 
-                    const float z = dem.getValueFromRowCol(row + r, col + c);
-                    if (! isEqual(z, demFlag) && z < refValue)
-                    {
-                        refValue = z;
-                        nextRow = row + r;
-                        nextCol = col + c;
-                        isFound = true;
-                    }
+            for (int k = 0; k < 8; ++k)
+            {
+                const int nr = row + D8_DR[k];
+                const int nc = col + D8_DC[k];
+                if (dem.isOutOfGrid(nr, nc))
+                    continue;
+
+                const float z = dem.value[nr][nc];
+                if (isEqual(z, demFlag) || z >= refValue)
+                    continue;
+
+                const double distance = (D8_DR[k] != 0 && D8_DC[k] != 0) ? SQRT2 : 1.0;
+                const double slope = (static_cast<double>(refValue) - static_cast<double>(z)) / distance;
+                if (slope > bestSlope)
+                {
+                    bestSlope = slope;
+                    nextRow = nr;
+                    nextCol = nc;
                 }
             }
-            return isFound;
+
+            return (bestSlope > 0.0);
         };
 
         // one step of the descent from a cell of the basin:
@@ -460,10 +460,10 @@ namespace gis
             if (isNearClosure(row, col))
                 return KEEP;
 
-            if (! lowestNeighbour(row, col, refValue, nextRow, nextCol))
-                return KEEP;                                        // depression
+            if (!steepestNeighbour(row, col, refValue, nextRow, nextCol))
+                return KEEP;                                        // depression or flat
 
-            if (! isInBasin[size_t(nextRow) * nrCols + nextCol])
+            if (!isInBasin[size_t(nextRow) * nrCols + nextCol])
                 return REMOVE;                                      // the path leaves the basin
 
             return UNKNOWN;
@@ -534,15 +534,18 @@ namespace gis
             }
         }
 
+        // output raster
         for (int row = 0; row < nrRows; ++row)
             for (int col = 0; col < nrCols; ++col)
                 if (isRemoved[size_t(row) * nrCols + col])
                     outputRaster.value[row][col] = flag;
+
+        return true;
     }
 
 
     /*!
-     * \brief cleanBasin
+     * \brief extractBasin
      * extracts the watershed draining into the closure point (xClosure, yClosure).
      *
      * Algorithm:
@@ -575,7 +578,7 @@ namespace gis
      *      depression-filling and watershed-labeling algorithm for digital elevation
      *      models", Computers & Geosciences 62, 117-127.
      */
-    bool cleanBasin(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
+    bool extractBasin(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
                     double xClosure, double yClosure, int snapRadius, std::string &errorStr)
     {
         errorStr.clear();
@@ -784,7 +787,7 @@ namespace gis
      * each depression is drained by carving a least-cost channel from its lowest cell
      * to a lower cell or to the DEM boundary (least-cost breaching, Lindsay 2016).
      * The channel is limited in depth and length: real depressions (lakes, quarries)
-     * are not breached and will be filled by cleanBasin.
+     * are not breached and will be filled by extractBasin.
      * \param maxBreachDepth   [m] maximum lowering of a cell
      * \param maxBreachLength  [cells] maximum length of the carved channel
      * \param minElevation     [m] depressions with the pit below this elevation are not breached
@@ -1010,7 +1013,7 @@ namespace gis
                 continue;
             }
 
-            // carve the channel at the pit level (cleanBasin gives it the slope towards the outlet)
+            // carve the channel at the pit level (extractBasin gives it the slope towards the outlet)
             for (size_t i = target; i != NO_CELL; i = parent[i])
             {
                 elevation(i) = std::min(elevation(i), zPit);

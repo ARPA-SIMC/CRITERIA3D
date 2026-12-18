@@ -331,7 +331,7 @@ namespace gis
     }
 
 
-    void Crit3DRasterGrid::setConstantValue(float myValue)
+    void Crit3DRasterGrid::setConstantValue(float constantValue)
     {
         if (! value)
             return;
@@ -342,11 +342,11 @@ namespace gis
         for (int row = 0; row < nrRows; ++row)
         {
             for (int col = 0; col < nrCols; ++col)
-                value[row][col] = myValue;
+                value[row][col] = constantValue;
         }
 
-        minimum = myValue;
-        maximum = myValue;
+        minimum = constantValue;
+        maximum = constantValue;
     }
 
 
@@ -556,7 +556,7 @@ namespace gis
 
     void convertFlagToNodata(Crit3DRasterGrid& myGrid)
     {
-        if (myGrid.header.flag == NODATA)
+        if (isEqual(myGrid.header.flag, NODATA))
             return;
 
         for (int row = 0; row < myGrid.header.nrRows; row++)
@@ -624,8 +624,6 @@ namespace gis
 
     bool updateColorScale(Crit3DRasterGrid* myGrid, int row0, int col0, int row1, int col1)
     {
-        float myValue;
-        bool isFirstValue = true;
         float minimum = NODATA;
         float maximum = NODATA;
 
@@ -640,10 +638,12 @@ namespace gis
         row1 = std::min(row1, myGrid->header.nrRows-1);
         col1 = std::min(col1, myGrid->header.nrCols-1);
 
+        bool isFirstValue = true;
         for (int row = row0; row <= row1; row++)
+        {
             for (int col = col0; col <= col1; col++)
             {
-                myValue = myGrid->value[row][col];
+                const float myValue = myGrid->value[row][col];
                 if (! isEqual(myValue, myGrid->header.flag) && ! isEqual(myValue, NODATA))
                 {
                     if (isFirstValue)
@@ -654,11 +654,14 @@ namespace gis
                     }
                     else
                     {
-                        if (myValue < minimum) minimum = myValue;
-                        else if (myValue > maximum) maximum = myValue;
+                        if (myValue < minimum)
+                            minimum = myValue;
+                        else if (myValue > maximum)
+                            maximum = myValue;
                     }
                 }
             }
+        }
 
         //  no values
         if (isFirstValue)
@@ -1060,9 +1063,8 @@ namespace gis
     */
     bool isValidUtmTimeZone(int utmZone, int timeZone)
     {
-        double lonUtmZone, lonTimeZone;
-        lonUtmZone = (double(utmZone) - 1.) * 6. - 180. + 3.;
-        lonTimeZone = double(timeZone) * 15.;
+        const double lonUtmZone = (double(utmZone) - 1.) * 6. - 180. + 3.;
+        const double lonTimeZone = double(timeZone) * 15.;
 
         if (fabs(lonTimeZone - lonUtmZone) <= 7.5f)
             return true;
@@ -1394,64 +1396,33 @@ namespace gis
     }
 
 
-
     /*!
-     * \brief return true if value(row, col) > values of all neighbours
+     * \brief isStrictMaximum
+     * \return true if value(row, col) > values of all neighbours
      */
-    bool isStrictMaximum(const Crit3DRasterGrid& myGrid, int row, int col)
+    bool isMaximum(const Crit3DRasterGrid& myGrid, bool isStrictMaximum, int row, int col)
     {
-        float adjZ;
-        float z = myGrid.getValueFromRowCol(row, col);
+        const float z = myGrid.getValueFromRowCol(row, col);
         if (isEqual(z, myGrid.header.flag))
             return false;
 
-        for (int r = -1; r <= 1; r++)
+        for (int r = -1; r <= 1; ++r)
         {
-            for (int c = -1; c <= 1; c++)
+            for (int c = -1; c <= 1; ++c)
             {
                 if (r != 0 || c != 0)
                 {
-                    adjZ = myGrid.getValueFromRowCol(row+r, col+c);
-                    if (! isEqual(adjZ, myGrid.header.flag))
+                    const float neighborZ = myGrid.getValueFromRowCol(row+r, col+c);
+                    if (! isEqual(neighborZ, myGrid.header.flag))
                     {
-                        if (z <= adjZ)
-                            return false;
-                    }
-                 }
-             }
-        }
-
-        return true;
-    }
-
-
-    /*!
-     * \brief return true if value(row, col) <= all values of neighbours
-     */
-    bool isMinimum(const Crit3DRasterGrid& myGrid, bool isStrictMinumum, int row, int col)
-    {
-        float z, adjZ;
-        z = myGrid.getValueFromRowCol(row, col);
-        if (isEqual(z, myGrid.header.flag))
-            return false;
-
-        for (int r=-1; r<=1; r++)
-        {
-            for (int c=-1; c<=1; c++)
-            {
-                if ((r != 0 || c != 0))
-                {
-                    adjZ = myGrid.getValueFromRowCol(row+r, col+c);
-                    if (! isEqual(adjZ, myGrid.header.flag))
-                    {
-                        if (isStrictMinumum)
+                        if (isStrictMaximum)
                         {
-                            if (z >= adjZ)
-                                return false;
+                            if (z <= neighborZ)
+                            return false;
                         }
                         else
                         {
-                            if (z > adjZ)
+                            if (z < neighborZ)
                                 return false;
                         }
                     }
@@ -1464,11 +1435,49 @@ namespace gis
 
 
     /*!
-     * \brief return true if (row, col) is a minimum, or adjacent to a minimum
+     * \brief return true if value(row, col) <= all values of neighbours
+     */
+    bool isMinimum(const Crit3DRasterGrid& myGrid, bool isStrictMinumum, int row, int col)
+    {
+        const float z = myGrid.getValueFromRowCol(row, col);
+        if (isEqual(z, myGrid.header.flag))
+            return false;
+
+        for (int r=-1; r<=1; ++r)
+        {
+            for (int c=-1; c<=1; ++c)
+            {
+                if ((r != 0 || c != 0))
+                {
+                    const float neighborZ = myGrid.getValueFromRowCol(row+r, col+c);
+                    if (! isEqual(neighborZ, myGrid.header.flag))
+                    {
+                        if (isStrictMinumum)
+                        {
+                            if (z >= neighborZ)
+                                return false;
+                        }
+                        else
+                        {
+                            if (z > neighborZ)
+                                return false;
+                        }
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+
+    /*!
+     * \brief isMinimumOrNearMinimum
+     * \return true if (row, col) is a minimum, or adjacent to a minimum
      */
     bool isMinimumOrNearMinimum(const Crit3DRasterGrid& myGrid, int row, int col)
     {
-        float z = myGrid.getValueFromRowCol(row, col);
+        const float z = myGrid.getValueFromRowCol(row, col);
         if (! isEqual(z, myGrid.header.flag))
         {
             for (int r=-1; r <= 1; r++)
@@ -1554,13 +1563,17 @@ namespace gis
             return false;
 
         for (int r = -1; r <= 1; ++r)
+        {
             for (int c = -1; c <= 1; ++c)
+            {
                 if (r != 0 || c != 0)
                 {
                     const float zBoundary = myGrid.getValueFromRowCol(row + r, col + c);
                     if (isEqual(zBoundary, flag))
                         return true;
                 }
+            }
+        }
 
         return false;
     }
@@ -2464,6 +2477,8 @@ namespace gis
     bool resizeRasterCutEmptyFrame(const Crit3DRasterGrid* inputRaster,
                                    Crit3DRasterGrid* outputRaster, std::string& errorStr)
     {
+        errorStr.clear();
+
         if (inputRaster == nullptr || outputRaster == nullptr)
         {
             errorStr = "Invalid raster pointer.";
@@ -2473,6 +2488,12 @@ namespace gis
         if (inputRaster == outputRaster)
         {
             errorStr = "Input and output raster must differ.";
+            return false;
+        }
+
+        if (! inputRaster->isLoaded || inputRaster->value == nullptr)
+        {
+            errorStr = "Input raster is not loaded.";
             return false;
         }
 
@@ -2524,7 +2545,6 @@ namespace gis
         const int newCols = col1 - col0 + 1;
 
         // copy entire header first
-        outputRaster->clear();
         auto outHeader = inHeader;
 
         // set new values
@@ -2552,6 +2572,27 @@ namespace gis
         updateMinMaxRasterGrid(outputRaster);
 
         return true;
+    }
+
+
+    long countValidCells(const gis::Crit3DRasterGrid& grid)
+    {
+        if (!grid.isLoaded || grid.value == nullptr)
+            return 0;
+
+        const float flag = grid.header.flag;
+        const int nrRows = grid.header.nrRows;
+        const int nrCols = grid.header.nrCols;
+        long count = 0;
+
+        for (int r = 0; r < nrRows; ++r)
+        {
+            for (int c = 0; c < nrCols; ++c)
+                if (!isEqual(grid.value[r][c], flag))
+                    ++count;
+        }
+
+        return count;
     }
 
 }

@@ -504,7 +504,7 @@ bool MainWindow::contextMenuRequested(QPoint localPos)
             gis::Crit3DRasterGrid basinRaster;
             std::string errorStr;
             int snapRadius = 2;
-            if (! gis::cleanBasin(myProject.DEM, basinRaster, x, y, snapRadius, errorStr))
+            if (! gis::extractBasin(myProject.DEM, basinRaster, x, y, snapRadius, errorStr))
             {
                 myProject.logWarning("Wrong closure point: " + QString::fromStdString(errorStr));
                 return false;
