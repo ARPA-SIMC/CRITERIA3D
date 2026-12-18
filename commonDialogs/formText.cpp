@@ -6,7 +6,7 @@
 FormText::FormText(const QString &title, const QString &text)
 {
     setWindowTitle(title);
-    resize(250, 100);
+    resize(350, 100);
 
     textEdit.setText(text);
     QDialogButtonBox* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

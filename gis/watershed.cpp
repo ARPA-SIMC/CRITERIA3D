@@ -783,21 +783,24 @@ namespace gis
 
     /*!
      * \brief breachDepressions
-     * removes DEM artifacts that block the drainage (bridges, road embankments, culverts):
-     * each depression is drained by carving a least-cost channel from its lowest cell
-     * to a lower cell or to the DEM boundary (least-cost breaching, Lindsay 2016).
-     * The channel is limited in depth and length: real depressions (lakes, quarries)
-     * are not breached and will be filled by extractBasin.
+     * removes DEM artifacts that block the drainage (bridges, embankments, culverts) by carving
+     * least-cost channels from each local minimum to a cell that drains not higher (Lindsay, 2016).
+     * Channels are limited in depth and length: real depressions are left to the filling (extractBasin).
+     * Internal nodata holes are walls, not outlets.
+     *
      * \param maxBreachDepth   [m] maximum lowering of a cell
-     * \param maxBreachLength  [cells] maximum length of the carved channel
-     * \param minElevation     [m] depressions with the pit below this elevation are not breached
-     *                         (e.g. plain areas with river levees); NODATA = no limit
-     * \param breachMap        [out] optional (nullptr = not computed): lowering of the modified cells [m],
-     *                         flag elsewhere; same header as dem
-     * \param nrBreached       [out] number of breached depressions
-     * \param nrNotBreached    [out] number of depressions left (to be filled), also below minElevation
+     * \param maxBreachLength  [cells] maximum number of lowered cells of a channel
+     * \param minElevation     [m] pits below this elevation are not breached (NODATA = no limit)
+     * \param breachMap        [out] optional: lowering of the modified cells [m] (nullptr = not computed)
+     * \param nrBreached       [out] drained pits
+     * \param nrNotBreached    [out] pits left to the filling
+     *
+     * \see J.B. Lindsay (2016), "Efficient hybrid breaching-filling sink removal methods for flow path
+     *      enforcement in digital elevation models", Hydrological Processes 30(6), 846-857.
+     * \see R. Barnes, C. Lehman, D. Mulla (2014), "Priority-flood: An optimal depression-filling and
+     *      watershed-labeling algorithm for digital elevation models", Computers & Geosciences 62, 117-127.
      */
-    bool breachDepressions(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputDem,
+    bool breachDepressions(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
                            float maxBreachDepth, int maxBreachLength, float minElevation,
                            Crit3DRasterGrid* breachMap,
                            int& nrBreached, int& nrNotBreached, std::string& errorStr)
@@ -811,7 +814,7 @@ namespace gis
             errorStr = "DEM is not loaded.";
             return false;
         }
-        if (&outputDem == &dem || breachMap == &dem || breachMap == &outputDem)
+        if (&outputRaster == &dem || breachMap == &dem || breachMap == &outputRaster)
         {
             errorStr = "Input and output rasters must differ.";
             return false;
@@ -821,7 +824,7 @@ namespace gis
             errorStr = "Wrong breach parameters.";
             return false;
         }
-        if (! outputDem.copyGrid(dem))
+        if (! outputRaster.copyGrid(dem))
         {
             errorStr = "Memory error.";
             return false;
@@ -833,21 +836,96 @@ namespace gis
         const size_t nrCells = size_t(nrRows) * size_t(nrCols);
 
         auto index = [nrCols](int row, int col) { return size_t(row) * size_t(nrCols) + size_t(col); };
-        auto elevation = [&](size_t i) -> float& { return outputDem.value[i / nrCols][i % nrCols]; };
+        auto elevation = [&](size_t i) -> float& { return outputRaster.value[i / nrCols][i % nrCols]; };
+        auto originalElevation = [&](size_t i) { return dem.value[i / nrCols][i % nrCols]; };
+
+        // valid cells of the input DEM
+        std::vector<uint8_t> isValidCell(nrCells, 0);
+        for (int row = 0; row < nrRows; ++row)
+            for (int col = 0; col < nrCols; ++col)
+                if (! isEqual(dem.value[row][col], flag))
+                    isValidCell[index(row, col)] = 1;
+
         auto isValid = [&](int row, int col)
         {
-            return ! dem.isOutOfGrid(row, col) && ! isEqual(outputDem.value[row][col], flag);
+            return ! dem.isOutOfGrid(row, col) && isValidCell[index(row, col)];
         };
 
-        // 1. outlets: valid cells on the grid edge or next to nodata
+        // ---------------------------------------------------------------------
+        // 1. outlets
+        // ---------------------------------------------------------------------
+
+        // external nodata: nodata cells connected to the grid edge (4-connectivity)
+        std::vector<uint8_t> isExternal(nrCells, 0);
+        std::vector<size_t> stack;
+        {
+            auto addExternal = [&](int row, int col)
+            {
+                const size_t i = index(row, col);
+                if (! isValidCell[i] && ! isExternal[i])
+                {
+                    isExternal[i] = 1;
+                    stack.push_back(i);
+                }
+            };
+
+            for (int row = 0; row < nrRows; ++row)
+            {
+                addExternal(row, 0);
+                addExternal(row, nrCols - 1);
+            }
+            for (int col = 0; col < nrCols; ++col)
+            {
+                addExternal(0, col);
+                addExternal(nrRows - 1, col);
+            }
+
+            static const int dr4[4] = {-1, 1, 0, 0};
+            static const int dc4[4] = { 0, 0, -1, 1};
+
+            while (! stack.empty())
+            {
+                const size_t i = stack.back();
+                stack.pop_back();
+                const int row = int(i / nrCols);
+                const int col = int(i % nrCols);
+
+                for (int k = 0; k < 4; ++k)
+                {
+                    const int nr = row + dr4[k];
+                    const int nc = col + dc4[k];
+                    if (! dem.isOutOfGrid(nr, nc))
+                        addExternal(nr, nc);
+                }
+            }
+        }
+
+        // outlets: valid cells on the grid edge or next to external nodata
         std::vector<uint8_t> isOutlet(nrCells, 0);
         for (int row = 0; row < nrRows; ++row)
             for (int col = 0; col < nrCols; ++col)
-                if (isBoundary(dem, row, col))
-                    isOutlet[index(row, col)] = 1;
+            {
+                if (! isValid(row, col))
+                    continue;
 
-        // 2. priority-flood (no epsilon): the depression cells are the ones raised by the filling
-        std::vector<float> filled(nrCells, 0.f);
+                for (int k = 0; k < 8; ++k)
+                {
+                    const int nr = row + D8_DR[k];
+                    const int nc = col + D8_DC[k];
+                    if (dem.isOutOfGrid(nr, nc) || isExternal[index(nr, nc)])
+                    {
+                        isOutlet[index(row, col)] = 1;
+                        break;
+                    }
+                }
+            }
+
+        // ---------------------------------------------------------------------
+        // 2. spill level of each cell: priority-flood without epsilon
+        // ---------------------------------------------------------------------
+        constexpr float NO_SPILL = std::numeric_limits<float>::max();
+
+        std::vector<float> filled(nrCells, NO_SPILL);
         std::vector<uint8_t> isVisited(nrCells, 0);
 
         using Node = std::pair<float, size_t>;
@@ -884,18 +962,31 @@ namespace gis
                 openCells.push({filled[j], j});
             }
         }
+        // valid cells never reached (enclosed by internal nodata only) keep NO_SPILL
 
-        // 3. depressions: connected areas of raised cells; the pit is the lowest cell of each area
-        std::vector<Node> pits;
+        // ---------------------------------------------------------------------
+        // 3. pits: flat areas of raised cells (same elevation) with no lower neighbour
+        // ---------------------------------------------------------------------
+        struct Pit
+        {
+            float z;
+            size_t first;       // first cell in pitCells
+            size_t count;       // number of cells
+        };
+
+        std::vector<Pit> pits;
+        std::vector<size_t> pitCells;
         std::vector<uint8_t> isLabeled(nrCells, 0);
-        std::vector<size_t> stack;
+        std::vector<size_t> region;
 
         for (size_t start = 0; start < nrCells; ++start)
         {
-            if (! isVisited[start] || isLabeled[start] || filled[start] <= elevation(start))
+            if (! isValidCell[start] || isLabeled[start] || ! (filled[start] > elevation(start)))
                 continue;
 
-            size_t pit = start;
+            const float zRegion = elevation(start);
+            bool hasLowerNeighbour = false;
+            region.clear();
             isLabeled[start] = 1;
             stack.push_back(start);
 
@@ -903,11 +994,10 @@ namespace gis
             {
                 const size_t i = stack.back();
                 stack.pop_back();
-                if (elevation(i) < elevation(pit))
-                    pit = i;
-
+                region.push_back(i);
                 const int row = int(i / nrCols);
                 const int col = int(i % nrCols);
+
                 for (int k = 0; k < 8; ++k)
                 {
                     const int nr = row + D8_DR[k];
@@ -916,7 +1006,12 @@ namespace gis
                         continue;
 
                     const size_t j = index(nr, nc);
-                    if (! isLabeled[j] && filled[j] > elevation(j))
+                    const float zj = elevation(j);
+                    if (zj < zRegion)
+                    {
+                        hasLowerNeighbour = true;
+                    }
+                    else if (zj == zRegion && ! isLabeled[j] && filled[j] > zj)
                     {
                         isLabeled[j] = 1;
                         stack.push_back(j);
@@ -924,28 +1019,87 @@ namespace gis
                 }
             }
 
-            pits.push_back({elevation(pit), pit});
+            if (! hasLowerNeighbour)
+            {
+                pits.push_back({zRegion, pitCells.size(), region.size()});
+                pitCells.insert(pitCells.end(), region.begin(), region.end());
+            }
         }
 
-        std::sort(pits.begin(), pits.end());
+        // lowest pits first
+        std::sort(pits.begin(), pits.end(), [](const Pit& a, const Pit& b) { return a.z < b.z; });
 
-        // 4. least-cost breaching from each pit (Dijkstra limited to maxBreachLength cells)
-        //    cost of a channel = sum of the lowering of its cells
-        constexpr float LENGTH_COST = 0.001f;       // [m] per cell: the shortest among equal channels
-        constexpr size_t NO_CELL = std::numeric_limits<size_t>::max();
+        // ---------------------------------------------------------------------
+        // 4. least-cost breaching on the states (cell, number of lowered cells)
+        // ---------------------------------------------------------------------
+        constexpr float LENGTH_COST = 0.001f;   // [m] per cell: the shortest among equal channels
+        constexpr double MIN_DROP = 0.001;      // [m] per cell: minimum slope of a channel to the DEM edge
 
-        std::vector<float> cost(nrCells, 0.f);
-        std::vector<size_t> parent(nrCells, NO_CELL);
-        std::vector<int> length(nrCells, 0);
-        std::vector<int> stamp(nrCells, -1);        // search id: avoids resetting the arrays
-        std::vector<uint8_t> isDrained(nrCells, 0); // cells of channels already carved
+        struct SearchNode
+        {
+            size_t cell;
+            int parent;                         // index in nodes, -1 = source
+        };
 
-        const bool isElevationLimit = ! isEqual(minElevation, NODATA);
+        struct QueueEntry
+        {
+            float cost;
+            int length;                         // number of lowered cells
+            int node;                           // index in nodes
+
+            bool operator>(const QueueEntry& other) const
+            {
+                return (cost != other.cost) ? (cost > other.cost) : (length > other.length);
+            }
+        };
+
+        // per-search arrays: the search id avoids resetting them
+        std::vector<uint8_t> isPitCell(nrCells, 0);
+        std::vector<int> popSearch(nrCells, -1);
+        std::vector<int> minPoppedLength(nrCells, 0);
+        std::vector<int> pushSearch(nrCells, -1);
+        std::vector<float> lastPushCost(nrCells, 0.f);
+        std::vector<int> lastPushLength(nrCells, 0);
+
+        std::vector<SearchNode> nodes;
+        std::vector<size_t> path;
+
+        const bool isElevationLimit = ! std::isnan(minElevation) && ! isEqual(minElevation, NODATA);
 
         for (int search = 0; search < int(pits.size()); ++search)
         {
-            const size_t pit = pits[search].second;
-            const float zPit = elevation(pit);
+            const Pit& pit = pits[search];
+            const float zPit = pit.z;
+            const size_t firstCell = pitCells[pit.first];
+
+            // already drained by a previous channel (also inside unbreached depressions where filled > zPit)
+            bool isAlreadyDrained = (filled[firstCell] <= zPit);
+            for (size_t n = 0; n < pit.count && ! isAlreadyDrained; ++n)
+            {
+                const size_t c = pitCells[pit.first + n];
+                if (elevation(c) < zPit)
+                {
+                    isAlreadyDrained = true;
+                    break;
+                }
+                const int row = int(c / nrCols);
+                const int col = int(c % nrCols);
+                for (int k = 0; k < 8; ++k)
+                {
+                    const int nr = row + D8_DR[k];
+                    const int nc = col + D8_DC[k];
+                    if (isValid(nr, nc) && elevation(index(nr, nc)) < zPit)
+                    {
+                        isAlreadyDrained = true;
+                        break;
+                    }
+                }
+            }
+            if (isAlreadyDrained)
+            {
+                ++nrBreached;
+                continue;
+            }
 
             // below the minimum elevation: left to the filling
             if (isElevationLimit && zPit < minElevation)
@@ -954,27 +1108,68 @@ namespace gis
                 continue;
             }
 
-            std::priority_queue<Node, std::vector<Node>, std::greater<Node>> queue;
-            cost[pit] = 0.f;
-            length[pit] = 0;
-            parent[pit] = NO_CELL;
-            stamp[pit] = search;
-            queue.push({0.f, pit});
+            // current spill level of the pit
+            const float spillPit = filled[firstCell];
 
-            size_t target = NO_CELL;
+            // target: DEM outlet, or lower cell that drains not higher than the pit
+            // (a cell at the same level as the pit would give a flat channel)
+            auto isTarget = [&](size_t i)
+            {
+                if (isPitCell[i])
+                    return false;
+                if (isOutlet[i])
+                    return true;
+                return elevation(i) < zPit && filled[i] <= spillPit;
+            };
+
+            nodes.clear();
+            std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> queue;
+
+            // sources: perimeter cells of the pit (the interior cells cannot give shorter paths)
+            for (size_t n = 0; n < pit.count; ++n)
+                isPitCell[pitCells[pit.first + n]] = 1;
+
+            for (size_t n = 0; n < pit.count; ++n)
+            {
+                const size_t c = pitCells[pit.first + n];
+                const int row = int(c / nrCols);
+                const int col = int(c % nrCols);
+
+                bool isPerimeter = (pit.count == 1);
+                for (int k = 0; k < 8 && ! isPerimeter; ++k)
+                {
+                    const int nr = row + D8_DR[k];
+                    const int nc = col + D8_DC[k];
+                    if (isValid(nr, nc) && ! isPitCell[index(nr, nc)])
+                        isPerimeter = true;
+                }
+
+                if (isPerimeter)
+                {
+                    pushSearch[c] = search;
+                    lastPushCost[c] = 0.f;
+                    lastPushLength[c] = 0;
+                    queue.push({0.f, 0, int(nodes.size())});
+                    nodes.push_back({c, -1});
+                }
+            }
+
+            int targetNode = -1;
             while (! queue.empty())
             {
-                const float currentCost = queue.top().first;
-                const size_t i = queue.top().second;
+                const QueueEntry top = queue.top();
                 queue.pop();
-                if (currentCost > cost[i])
-                    continue;           // old entry
+                const size_t i = nodes[top.node].cell;
 
-                // target: lower cell, DEM boundary, or channel already drained at this level
-                const float zi = elevation(i);
-                if (i != pit && (zi < zPit || isOutlet[i] || (isDrained[i] && zi <= zPit)))
+                if (popSearch[i] == search && top.length >= minPoppedLength[i])
+                    continue;
+
+                popSearch[i] = search;
+                minPoppedLength[i] = top.length;
+
+                if (isTarget(i))
                 {
-                    target = i;
+                    targetNode = top.node;
                     break;
                 }
 
@@ -988,43 +1183,155 @@ namespace gis
                         continue;
 
                     const size_t j = index(nr, nc);
-                    const int newLength = length[i] + 1;
-                    const float lowering = elevation(j) - zPit;
-                    if (newLength > maxBreachLength || lowering > maxBreachDepth)
+                    if (isPitCell[j])
+                        continue;
+
+                    const float zj = elevation(j);
+                    const float lowering = zj - zPit;
+                    const bool targetJ = isTarget(j);
+
+                    // lower cell that does not drain: blind depression, not crossed
+                    if (zj < zPit && ! targetJ)
+                        continue;
+                    if (lowering > maxBreachDepth)
+                        continue;
+
+                    // every non-target cell (zj >= zPit) and every outlet above zPit will be lowered
+                    const int newLength = top.length + ((targetJ && zj <= zPit) ? 0 : 1);
+                    if (newLength > maxBreachLength)
+                        continue;
+                    if (popSearch[j] == search && newLength >= minPoppedLength[j])
                         continue;
 
                     const float distance = (D8_DR[k] != 0 && D8_DC[k] != 0) ? float(SQRT2) : 1.f;
-                    const float newCost = currentCost + std::max(0.f, lowering) + LENGTH_COST * distance;
+                    const float newCost = top.cost + (std::max(0.f, lowering) + LENGTH_COST) * distance;
 
-                    if (stamp[j] != search || newCost < cost[j])
-                    {
-                        stamp[j] = search;
-                        cost[j] = newCost;
-                        length[j] = newLength;
-                        parent[j] = i;
-                        queue.push({newCost, j});
-                    }
+                    if (pushSearch[j] == search && newCost >= lastPushCost[j] && newLength >= lastPushLength[j])
+                        continue;
+
+                    pushSearch[j] = search;
+                    lastPushCost[j] = newCost;
+                    lastPushLength[j] = newLength;
+
+                    queue.push({newCost, newLength, int(nodes.size())});
+                    nodes.push_back({j, top.node});
                 }
             }
 
-            if (target == NO_CELL)
+            for (size_t n = 0; n < pit.count; ++n)
+                isPitCell[pitCells[pit.first + n]] = 0;
+
+            if (targetNode < 0)
             {
                 ++nrNotBreached;
                 continue;
             }
 
-            // carve the channel at the pit level (extractBasin gives it the slope towards the outlet)
-            for (size_t i = target; i != NO_CELL; i = parent[i])
+            // channel: path[0] = pit perimeter cell, path[n] = target
+            path.clear();
+            for (int node = targetNode; node >= 0; node = nodes[node].parent)
+                path.push_back(nodes[node].cell);
+            std::reverse(path.begin(), path.end());
+
+            const size_t n = path.size() - 1;
+            const size_t target = path.back();
+
+            // total drop of the channel: down to the target
+            double totalDrop = std::max(0.0, double(zPit) - double(elevation(target)));
+            // an outlet is lowered only when needed to give the channel a minimum slope
+            const bool canLowerOutlet = isOutlet[target]
+                                        && double(elevation(target)) > double(zPit) - MIN_DROP * double(n);
+            if (canLowerOutlet)
             {
-                elevation(i) = std::min(elevation(i), zPit);
-                isDrained[i] = 1;
+                const double outletFloor = std::max(double(originalElevation(target)) - double(maxBreachDepth),
+                                                    double(zPit) - MIN_DROP * double(n));
+                totalDrop = std::max(0.0, double(zPit) - std::min(double(elevation(target)), outletFloor));
             }
+
+            // no cell lower than maxBreachDepth below the original DEM
+            for (size_t k = 1; k < n; ++k)
+            {
+                const double allowedDrop = double(zPit) - (double(originalElevation(path[k])) - double(maxBreachDepth));
+                totalDrop = std::min(totalDrop, std::max(0.0, allowedDrop) * double(n) / double(k));
+            }
+
+            // carve: monotonic profile from zPit to (zPit - totalDrop)
+            if (canLowerOutlet)
+            {
+                const float minTargetZ = originalElevation(target) - maxBreachDepth;
+                const float zTargetNew = std::max(minTargetZ, float(double(zPit) - totalDrop));
+                elevation(target) = std::min(elevation(target), zTargetNew);
+            }
+
+            for (size_t k = 1; k < n; ++k)
+            {
+                const float minCellZ = originalElevation(path[k]) - maxBreachDepth;
+                const float zk = std::max(minCellZ, float(double(zPit) - totalDrop * double(k) / double(n)));
+                elevation(path[k]) = std::min(elevation(path[k]), zk);
+            }
+
+            // update the spill levels: the cells drained by the channel become valid targets
+            for (size_t k = path.size(); k-- > 0;)
+            {
+                const size_t c = path[k];
+                float newSpill = elevation(c);
+                if (! isOutlet[c])
+                {
+                    const int row = int(c / nrCols);
+                    const int col = int(c % nrCols);
+                    float minNeighbourSpill = NO_SPILL;
+                    for (int d = 0; d < 8; ++d)
+                    {
+                        const int nr = row + D8_DR[d];
+                        const int nc = col + D8_DC[d];
+                        if (isValid(nr, nc))
+                            minNeighbourSpill = std::min(minNeighbourSpill, filled[index(nr, nc)]);
+                    }
+                    newSpill = std::max(newSpill, minNeighbourSpill);
+                }
+
+                if (newSpill < filled[c])
+                {
+                    filled[c] = newSpill;
+                    openCells.push({newSpill, c});
+                }
+            }
+
+            while (! openCells.empty())
+            {
+                const float spill = openCells.top().first;
+                const size_t u = openCells.top().second;
+                openCells.pop();
+                if (spill > filled[u])
+                    continue;
+
+                const int row = int(u / nrCols);
+                const int col = int(u % nrCols);
+                for (int d = 0; d < 8; ++d)
+                {
+                    const int nr = row + D8_DR[d];
+                    const int nc = col + D8_DC[d];
+                    if (! isValid(nr, nc))
+                        continue;
+
+                    const size_t v = index(nr, nc);
+                    const float newSpill = std::max(elevation(v), spill);
+                    if (newSpill < filled[v])
+                    {
+                        filled[v] = newSpill;
+                        openCells.push({newSpill, v});
+                    }
+                }
+            }
+
             ++nrBreached;
         }
 
-        updateMinMaxRasterGrid(&outputDem);
+        updateMinMaxRasterGrid(&outputRaster);
 
+        // ---------------------------------------------------------------------
         // 5. optional map of the modified cells: lowering [m]
+        // ---------------------------------------------------------------------
         if (breachMap != nullptr)
         {
             if (! breachMap->initializeGrid(dem.header))
@@ -1036,8 +1343,11 @@ namespace gis
             for (int row = 0; row < nrRows; ++row)
                 for (int col = 0; col < nrCols; ++col)
                 {
-                    const float lowering = dem.value[row][col] - outputDem.value[row][col];
-                    if (! isEqual(dem.value[row][col], flag) && lowering > 0.f)
+                    if (! isValidCell[index(row, col)])
+                        continue;
+
+                    const float lowering = dem.value[row][col] - outputRaster.value[row][col];
+                    if (lowering > 0.f)
                         breachMap->value[row][col] = lowering;
                 }
 
@@ -1046,6 +1356,5 @@ namespace gis
 
         return true;
     }
-
 
 }  // end gis namespace

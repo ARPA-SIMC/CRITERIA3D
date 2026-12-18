@@ -23,8 +23,9 @@
         bool extractBasin(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
                     double xClosure, double yClosure, int snapRadius, std::string &errorStr);
 
-        bool breachDepressions(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputDem, float maxBreachDepth,
-                               int maxBreachLength, float minElevation, Crit3DRasterGrid* breachMap,
+        bool breachDepressions(const Crit3DRasterGrid& dem, Crit3DRasterGrid& outputRaster,
+                               float maxBreachDepth, int maxBreachLength, float minElevation,
+                               Crit3DRasterGrid* breachMap,
                                int& nrBreached, int& nrNotBreached, std::string& errorStr);
     }
 
