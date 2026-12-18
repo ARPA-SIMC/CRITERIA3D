@@ -1,7 +1,7 @@
 #ifndef CRITERIA3DPROJECT_H
 #define CRITERIA3DPROJECT_H
 
-    #define CRITERIA3D_VERSION "v1.4.5 (2026.12)"
+    #define CRITERIA3D_VERSION "v1.4.6 (2026.12)"
 
     #ifndef SOIL_H
         #include "soil.h"
