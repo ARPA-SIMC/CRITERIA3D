@@ -1,14 +1,14 @@
 #ifndef ROOT_H
 #define ROOT_H
 
-    #include "soil.h"
     #include <vector>
     #include <string>
+    #include "soil.h"
 
     class Crit3DCrop;
 
     enum rootDistributionType {CYLINDRICAL_DISTRIBUTION, CARDIOID_DISTRIBUTION, GAMMA_DISTRIBUTION};
-    const int nrRootDistributionType = 3;
+    constexpr int nrRootDistributionType = 3;
 
     enum rootGrowthType {LINEAR, EXPONENTIAL, LOGISTIC};
 

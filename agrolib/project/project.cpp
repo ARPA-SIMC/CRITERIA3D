@@ -1,6 +1,3 @@
-#include "project.h"
-#include "dbArkimet.h"
-#include "dbMeteoGrid.h"
 #include "commonConstants.h"
 #include "basicMath.h"
 #include "spatialControl.h"
@@ -20,14 +17,19 @@
 #include "waterTableWidget.h"
 #include "utilities.h"
 #include "dialogNewPoint.h"
+#include "project.h"
+#include "dbArkimet.h"
+#include "dbMeteoGrid.h"
 
 #include <iostream>
+#include <string>
+#include <unordered_map>
+
 #include <QDir>
 #include <QFile>
 #include <QSqlQuery>
 #include <QMessageBox>
-#include <string>
-#include <unordered_map>
+#include <QTimeZone>
 
 #include <omp.h>
 
@@ -1412,13 +1414,13 @@ bool Project::loadMeteoGridDB(QString xmlName)
     if (! meteoGridDbHandler->parseXMLGrid(xmlName, errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->openDatabase(errorString))
+    if (! meteoGridDbHandler->openDatabase(errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->loadCellProperties(errorString))
+    if (! meteoGridDbHandler->loadCellProperties(errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->meteoGrid()->createRasterGrid())
+    if (! meteoGridDbHandler->meteoGrid()->createRasterGrid())
         return false;
 
     if (! meteoGridDbHandler->updateMeteoGridDate(errorString))
@@ -1438,7 +1440,8 @@ bool Project::loadMeteoGridDB(QString xmlName)
 
 bool Project::newMeteoGridDB(QString xmlName)
 {
-    if (xmlName == "") return false;
+    if (xmlName == "")
+        return false;
 
     closeMeteoGridDB();
 
@@ -1451,24 +1454,37 @@ bool Project::newMeteoGridDB(QString xmlName)
     if (! meteoGridDbHandler->parseXMLGrid(xmlName, errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->newDatabase(errorString))
+    bool dbGridExists;
+    QString dbName = meteoGridDbHandler->connection().name;
+    if (! meteoGridDbHandler->checkExistDatabase(dbGridExists, errorString))
         return false;
 
-    if (! this->meteoGridDbHandler->newCellProperties(errorString))
-        return false;
-
-    Crit3DMeteoGridStructure structure = this->meteoGridDbHandler->meteoGrid()->gridStructure();
-
-    if (! this->meteoGridDbHandler->writeCellProperties(structure, errorString))
-        return false;
-
-    if (! this->meteoGridDbHandler->meteoGrid()->createRasterGrid())
-        return false;
-
-    if (! meteoGridDbHandler->updateMeteoGridDate(errorString))
+    if (dbGridExists)
     {
-        logInfoGUI("Error in updateMeteoGridDate: " + errorString);
+        QMessageBox::StandardButton reply = QMessageBox::warning(nullptr, "WARNING",
+                                    "Database " + dbName + " will be deleted, are you sure?",
+                                    QMessageBox::Yes | QMessageBox::No,
+                                    QMessageBox::No);
+
+        if (reply != QMessageBox::Yes)
+            return false;
     }
+
+    if (! meteoGridDbHandler->newDatabase(errorString))
+        return false;
+
+    if (! meteoGridDbHandler->newCellProperties(errorString))
+        return false;
+
+    Crit3DMeteoGridStructure structure = meteoGridDbHandler->meteoGrid()->gridStructure();
+
+    if (! meteoGridDbHandler->writeCellProperties(structure, errorString))
+        return false;
+
+    if (! meteoGridDbHandler->meteoGrid()->createRasterGrid())
+        return false;
+
+    meteoGridDbHandler->updateMeteoGridDate(errorString);
 
     if (loadGridDataAtStart || ! meteoPointsLoaded)
         setCurrentDate(meteoGridDbHandler->lastDate());
@@ -1668,11 +1684,17 @@ bool Project::loadMeteoPointsData_singleDataset(const QDate &firstDate, const QD
 
 void Project::loadMeteoGridData(const QDate &firstDate, const QDate &lastDate, bool showInfo)
 {
-    if (this->meteoGridDbHandler != nullptr)
+    if (meteoGridDbHandler != nullptr && meteoGridDbHandler->meteoGrid() != nullptr)
     {
-        this->loadMeteoGridDailyData(firstDate, lastDate, showInfo);
-        this->loadMeteoGridHourlyData(QDateTime(firstDate, QTime(1,0), Qt::UTC), QDateTime(lastDate.addDays(1), QTime(0,0), Qt::UTC), showInfo);
-        this->loadMeteoGridMonthlyData(firstDate, lastDate, showInfo);
+        bool hasDailyData = loadMeteoGridDailyData(firstDate, lastDate, showInfo);
+        meteoGridDbHandler->meteoGrid()->setIsDailyDataAvailable(hasDailyData);
+
+        bool hasHourlyData = loadMeteoGridHourlyData(QDateTime(firstDate, QTime(1,0), QTimeZone::utc()),
+                                QDateTime(lastDate.addDays(1), QTime(0,0), QTimeZone::utc()), showInfo);
+        meteoGridDbHandler->meteoGrid()->setIsHourlyDataAvailable(hasHourlyData);
+
+        bool hasMonthlyData = loadMeteoGridMonthlyData(firstDate, lastDate, showInfo);
+        meteoGridDbHandler->meteoGrid()->setIsMonthlyDataAvailable(hasMonthlyData);
     }
 }
 
@@ -2905,10 +2927,11 @@ void Project::passGridTemperatureToHumidityPoints(Crit3DTime myTime, Crit3DMeteo
 
             if (! gis::isOutOfGridRowCol(row, col, meteoGridDbHandler->meteoGrid()->gridStructure().header()))
             {
-                if (meteoGridDbHandler->meteoGrid()->meteoPoint(row,col).active)
+                if (meteoGridDbHandler->meteoGrid()->getMeteoPoint(row,col).active)
                 {
                     meteoPoints[i].setMeteoPointValueH(myTime.date, myTime.getHour(), myTime.getMinutes(), airTemperature,
-                                                   meteoGridDbHandler->meteoGrid()->meteoPoint(row,col).getMeteoPointValueH(myTime.date, myTime.getHour(), myTime.getMinutes(), airTemperature));
+                                meteoGridDbHandler->meteoGrid()->getMeteoPoint(row,col).getMeteoPointValueH(myTime.date, myTime.getHour(),
+                                                                                                            myTime.getMinutes(), airTemperature));
                 }
             }
         }
@@ -4640,7 +4663,7 @@ void Project::showMeteoWidgetGrid(const std::string &idCell, const std::string &
 
     QDate firstDate = meteoGridDbHandler->firstDate();
     QDate lastDate = meteoGridDbHandler->lastDate();
-    QDate firstMonthlyDate = meteoGridDbHandler->getFirstMonthlytDate();
+    QDate firstMonthlyDate = meteoGridDbHandler->getFirstMonthlyDate();
     QDate lastMonthlyDate = meteoGridDbHandler->getLastMonthlyDate();
 
     QDateTime firstDateTime, lastDateTime;
@@ -4711,7 +4734,7 @@ void Project::showMeteoWidgetGrid(const std::string &idCell, const std::string &
         unsigned row, col;
         if (meteoGridDbHandler->meteoGrid()->findMeteoPointFromId(&row, &col, idCell))
         {
-            meteoWidgetGridList[meteoWidgetGridList.size()-1]->drawMeteoPoint(meteoGridDbHandler->meteoGrid()->meteoPoint(row,col), isAppend);
+            meteoWidgetGridList[meteoWidgetGridList.size()-1]->drawMeteoPoint(meteoGridDbHandler->meteoGrid()->getMeteoPoint(row,col), isAppend);
         }
         return;
     }
@@ -4762,7 +4785,7 @@ void Project::showMeteoWidgetGrid(const std::string &idCell, const std::string &
             for (int i = 1; i <= nMembers; i++)
             {
                 meteoGridDbHandler->loadGridDailyDataEnsemble(errorString, QString::fromStdString(idCell), i, firstDate, lastDate);
-                meteoWidgetGrid->addMeteoPointsEnsemble(meteoGridDbHandler->meteoGrid()->meteoPoint(row,col));
+                meteoWidgetGrid->addMeteoPointsEnsemble(meteoGridDbHandler->meteoGrid()->getMeteoPoint(row,col));
             }
             meteoWidgetGrid->drawEnsemble();
             closeLogInfo();
@@ -4816,7 +4839,7 @@ void Project::showMeteoWidgetGrid(const std::string &idCell, const std::string &
                     meteoWidgetGrid->setHourlyRange(firstDateTime.date(), lastDateTime.date());
                 }
 
-                meteoWidgetGrid->drawMeteoPoint(meteoGridDbHandler->meteoGrid()->meteoPoint(row,col), isAppend);
+                meteoWidgetGrid->drawMeteoPoint(meteoGridDbHandler->meteoGrid()->getMeteoPoint(row,col), isAppend);
             }
         }
         return;
@@ -5919,7 +5942,7 @@ bool Project::setLogFile(QString myFileName)
 
     QDate myQDate = QDateTime().currentDateTime().date();
     QTime myQTime = QDateTime().currentDateTime().time();
-    QString myDate = QDateTime(myQDate, myQTime, Qt::UTC).currentDateTime().toString("yyyyMMdd_HHmm");
+    QString myDate = QDateTime(myQDate, myQTime, QTimeZone::utc()).currentDateTime().toString("yyyyMMdd_HHmm");
 
     logFileName = logFilePath + myDate + "_" + endLogFileName;
 
@@ -6631,7 +6654,7 @@ bool Project::computeResidualsAndStatisticsGlocalDetrending(meteoVariable myVar,
         interpolationSettings.pushMacroAreaNumber(k);
 
         if (! computeResidualsGlocalDetrending(myVar, myArea, elevationPos, meteoPoints, interpolationPoints,
-                                                 interpolationSettings, meteoSettings, true, true))
+                                                 interpolationSettings, meteoSettings, true, false))
             return false;
 
         if (! computeStatisticsGlocalCrossValidation(myArea))

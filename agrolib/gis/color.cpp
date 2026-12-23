@@ -25,7 +25,7 @@
 
 #include <algorithm>
 #include <random>
-#include <math.h>
+#include <cmath>
 
 #include "commonConstants.h"
 #include "basicMath.h"
@@ -60,7 +60,7 @@ Crit3DColorScale::Crit3DColorScale()
     _isFixedRange = false;
     _isHideMinimum = false;
     _isTransparent = false;
-    _isHideZero = 0;
+    _isHideZero = false;
 
     _classification = classificationMethod::EqualInterval;
 }
@@ -80,7 +80,7 @@ void Crit3DColorScale::initialize(unsigned int nrKeyColors, unsigned int nrColor
 }
 
 
-bool Crit3DColorScale::setRange(float minimum, float maximum)
+bool Crit3DColorScale::setRange(double minimum, double maximum)
 {
     if (maximum < minimum)
         return false;
@@ -93,51 +93,40 @@ bool Crit3DColorScale::setRange(float minimum, float maximum)
 
 bool Crit3DColorScale::classify()
 {
-    // check
     if (_nrKeyColors == 0 || _nrColors == 0
         || keyColor.size() < _nrKeyColors || color.size() < _nrColors)
         return false;
 
     // single key color: uniform scale
-    if (_nrKeyColors == 1)
+    if (_nrKeyColors == 1 || _nrColors == 1)
     {
-        for (unsigned i = 0; i < _nrColors; i++)
-            color[i] = keyColor[0];
-
+        std::fill(color.begin(), color.begin() + _nrColors, keyColor[0]);
         return true;
     }
 
-    if (_classification == classificationMethod::EqualInterval)
+    // TODO other classification
+    if (_classification != classificationMethod::EqualInterval)
+        return false;
+
+    const unsigned int nrIntervals = _nrKeyColors - 1;
+    const double scale = static_cast<double>(nrIntervals) / static_cast<double>(_nrColors - 1);
+
+    for (unsigned int n = 0; n < _nrColors; ++n)
     {
-        const unsigned nrIntervals = _nrKeyColors - 1;
-        const unsigned nrStep = std::max(_nrColors / nrIntervals, 1u);
+        const double pos = n * scale;
+        const unsigned int idx = std::min(static_cast<unsigned int>(std::floor(pos)), nrIntervals - 1);
+        const double t = pos - static_cast<double>(idx);
 
-        for (unsigned i = 0; i < nrIntervals; i++)
-        {
-            const float dRed = float(keyColor[i+1].red - keyColor[i].red) / float(nrStep);
-            const float dGreen = float(keyColor[i+1].green - keyColor[i].green) / float(nrStep);
-            const float dBlue = float(keyColor[i+1].blue - keyColor[i].blue) / float(nrStep);
+        const auto& c0 = keyColor[idx];
+        const auto& c1 = keyColor[idx + 1];
 
-            for (unsigned j = 0; j < nrStep; j++)
-            {
-                const unsigned n = nrStep * i + j;
-                if (n >= _nrColors)
-                    break;
-
-                color[n].red = keyColor[i].red + short(dRed * float(j));
-                color[n].green = keyColor[i].green + short(dGreen * float(j));
-                color[n].blue = keyColor[i].blue + short(dBlue * float(j));
-            }
-        }
-
-        // last colors
-        const unsigned lastIndex = nrStep * nrIntervals;
-        for (unsigned i = lastIndex; i < _nrColors; i++)
-        {
-            color[i] = keyColor[_nrKeyColors -1];
-        }
+        color[n].red   = static_cast<short>(std::lround(c0.red   + t * (c1.red   - c0.red)));
+        color[n].green = static_cast<short>(std::lround(c0.green + t * (c1.green - c0.green)));
+        color[n].blue  = static_cast<short>(std::lround(c0.blue  + t * (c1.blue  - c0.blue)));
     }
 
+    // the last color is always the last key color
+    color[_nrColors - 1] = keyColor[_nrKeyColors - 1];
     return true;
 }
 
@@ -151,6 +140,9 @@ Crit3DColor* Crit3DColorScale::getColor(double value)
 
 unsigned int Crit3DColorScale::getColorIndex(double value) const
 {
+    if (std::isnan(value))
+        return 0;
+
     if (_nrColors == 0)
         return 0;
 
@@ -179,9 +171,12 @@ unsigned int Crit3DColorScale::getColorIndex(double value) const
 }
 
 
-bool setRandomColors(Crit3DColorScale& myScale)
+bool setRandomColors(Crit3DColorScale& myScale, int nrColors)
 {
-    myScale.initialize(64, 64);
+    if (nrColors < 1)
+        return false;
+
+    myScale.initialize(nrColors, nrColors);
 
     constexpr double goldenRatio = 0.618033988749895;
 
@@ -230,9 +225,12 @@ bool setRandomColors(Crit3DColorScale& myScale)
 }
 
 
-bool setDefaultScale(Crit3DColorScale& myScale)
+bool setDefaultScale(Crit3DColorScale& myScale, int nrColors)
 {
-    myScale.initialize(4, 256);
+    if (nrColors < 1)
+        return false;
+
+    myScale.initialize(4, nrColors);
 
     myScale.keyColor[0] = Crit3DColor(0, 0, 255);         /*!< blue */
     myScale.keyColor[1] = Crit3DColor(64, 196, 64);       /*!< green */
@@ -353,7 +351,6 @@ bool setCircolarScale(Crit3DColorScale& myScale)
     return(myScale.classify());
 }
 
-
 bool setRelativeHumidityScale(Crit3DColorScale& myScale)
 {
     myScale.initialize(3, 256);
@@ -377,7 +374,6 @@ bool setWindIntensityScale(Crit3DColorScale& myScale)
     return(myScale.classify());
 }
 
-
 bool setRadiationScale(Crit3DColorScale& myScale)
 {
     myScale.initialize(4, 256);
@@ -389,7 +385,6 @@ bool setRadiationScale(Crit3DColorScale& myScale)
 
     return myScale.classify();
 }
-
 
 bool setSurfaceWaterScale(Crit3DColorScale& myScale)
 {
@@ -404,7 +399,6 @@ bool setSurfaceWaterScale(Crit3DColorScale& myScale)
     return(myScale.classify());
 }
 
-
 bool setGrayScale(Crit3DColorScale& myScale)
 {
     myScale.initialize(2, 256);
@@ -414,7 +408,6 @@ bool setGrayScale(Crit3DColorScale& myScale)
 
     return myScale.classify();
 }
-
 
 bool setBlackScale(Crit3DColorScale& myScale)
 {
@@ -426,104 +419,60 @@ bool setBlackScale(Crit3DColorScale& myScale)
     return myScale.classify();
 }
 
-
 void mixColors(const Crit3DColor &backColor, const Crit3DColor &foreColor, Crit3DColor &outColor, float alpha)
 {
-    if (alpha == 0)
+    alpha = std::clamp(alpha, 0.f, 1.f);
+
+    auto mix = [alpha](short back, short fore) -> short
     {
-        outColor.red = backColor.red;
-        outColor.green = backColor.green;
-        outColor.blue = backColor.blue;
-    }
-    else
-    {
-        outColor.red = std::min(255, int(backColor.red * (1. - alpha)) + int(foreColor.red * alpha));
-        outColor.green = std::min(255, int(backColor.green * (1. - alpha)) + int(foreColor.green * alpha));
-        outColor.blue = std::min(255, int(backColor.blue * (1. - alpha)) +int(foreColor.blue * alpha));
-    }
+        return short(std::lround(back * (1.f - alpha) + fore * alpha));
+    };
+
+    outColor.red = mix(backColor.red, foreColor.red);
+    outColor.green = mix(backColor.green, foreColor.green);
+    outColor.blue = mix(backColor.blue, foreColor.blue);
 }
 
 
 /*!
- * \brief roundColorScale round colorScale values on the second (or third) digit of each range.
+ * \brief roundColorScale
+ * the step is rounded to its order of magnitude (one digit more if lessRounded),
+ * the minimum is aligned to the same unit
  * It requires that nrColors is a multiply of nrIntervals for a correct visualization in the colors legend.
  * It is projected for a legend of nrIntervals+1 levels (i.e 4 intervals = 5 levels)
- * \param myScale
- * \param nrIntervals
  * \param lessRounded if true the round is on more digit
- * \return
  */
 bool roundColorScale(Crit3DColorScale& myScale, int nrIntervals, bool lessRounded)
 {
-    if (isEqual(myScale.minimum(), NODATA)
-        || isEqual(myScale.maximum(), NODATA)
-        || myScale.maximum() < myScale.minimum())
+    if (isEqual(myScale.minimum(), NODATA) || isEqual(myScale.maximum(), NODATA)
+        || myScale.maximum() < myScale.minimum() || nrIntervals < 1)
         return false;
 
-    if (nrIntervals < 1)
-        return false;
+    double minValue = myScale.minimum();
+    double maxValue = myScale.maximum();
 
-    if (isEqual(myScale.minimum(), myScale.maximum()))
+    if (isEqual(minValue, maxValue))
     {
-        myScale.setMaximum(myScale.maximum() + 0.1f);
-
-        if (! isEqual(myScale.minimum(), 0))
-        {
-            myScale.setMinimum(myScale.minimum() - 0.1f);
-        }
+        myScale.setMaximum(maxValue + 0.1);
+        if (! isEqual(minValue, 0))
+            myScale.setMinimum(minValue - 0.1);
         return true;
     }
 
-    const double avgValue = double(myScale.minimum()) + double(myScale.maximum() - myScale.minimum()) / 2;
-    const double step = double(myScale.maximum() - myScale.minimum()) / double(nrIntervals);
-    const double logStep = log10(step);
+    // rounding unit: order of magnitude of the step (one digit more if lessRounded)
+    const double step = (maxValue - minValue) / nrIntervals;
+    double unit = pow(10., floor(log10(step)));
+    if (lessRounded)
+        unit /= 10.;
 
-    double myExp = NODATA;
-    if (isEqual(avgValue, 0))
-    {
-        myExp = floor(logStep)-1;
-    }
-    else
-    {
-        const double logAvg = log10(fabs(avgValue));
-        if (lessRounded)
-        {
-            myExp = int((floor(logStep) + floor(logAvg))/2 - 1);
-        }
-        else
-        {
-            myExp = std::max(floor(logStep)-1, floor(logAvg)-1);
-        }
-    }
+    double roundStep = ceil(step / unit - 1e-9) * unit;
+    const double roundMin = floor(minValue / unit + 1e-9) * unit;
 
-    const double pow10 = pow(10, myExp);
-    const double newStep = step / pow10;
+    // the aligned minimum can shift the range: widen the step until it covers the maximum
+    while (roundMin + roundStep * nrIntervals < maxValue - 1e-9 * unit)
+        roundStep += unit;
 
-    double roundStep;
-    if (isEqual(newStep, floor(newStep)))
-        roundStep = newStep * pow10;
-    else
-        roundStep = ceil(newStep) * pow10;
-
-    double roundAvg = avgValue;
-    if (! isEqual(avgValue, 0))
-    {
-        roundAvg = round(avgValue / pow10) * pow10;
-    }
-
-    if (myScale.minimum() == 0.f)
-    {
-        // zero is a good minimum
-        myScale.setMaximum(float(roundStep * nrIntervals));
-    }
-    else
-    {
-        const double halfRange = roundStep * double(nrIntervals) * 0.5;
-        myScale.setMinimum(float(roundAvg - halfRange));
-        myScale.setMaximum(float(roundAvg + halfRange));
-    }
-
+    myScale.setMinimum(roundMin);
+    myScale.setMaximum(roundMin + roundStep * nrIntervals);
     return true;
 }
-
-

@@ -78,7 +78,8 @@ const quality::Range &Crit3DQuality::getQualityRange(meteoVariable myVar)
         return qualityHourlyTd;
     else if (myVar == leafWetness)
         return qualityHourlyleafWetness;
-    else if (myVar == referenceEvapotranspiration);
+    else if (myVar == referenceEvapotranspiration)
+        return qualityHourlyET0;
 
     // daily
     else if (myVar == dailyAirTemperatureMax

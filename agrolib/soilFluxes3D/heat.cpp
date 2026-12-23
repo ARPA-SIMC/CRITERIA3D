@@ -835,11 +835,11 @@ namespace soilFluxes3D::v2::Heat
                 newXvalue -= matrixA.values[rowIdx][colIdx] * vectorX.values[matrixA.columnIndeces[rowIdx][colIdx]];
 
             // Protezione da NaN / Inf
-            if (!std::isfinite(newXvalue)) {
+            if (! std::isfinite(newXvalue)) {
                 return std::numeric_limits<double>::infinity();
             }
 
-            double deltaX = std::fabs(newXvalue - vectorX.values[rowIdx]);
+            const double deltaX = std::fabs(newXvalue - vectorX.values[rowIdx]);
             vectorX.values[rowIdx] = newXvalue;
             infinityNorm = std::max(infinityNorm, deltaX);
         }

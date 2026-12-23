@@ -24,7 +24,9 @@
     private:
         unsigned int _nrColors, _nrKeyColors;
         std::vector<Crit3DColor> color;
+
         double _minimum, _maximum;
+
         bool _isFixedRange;
         bool _isHideMinimum;
         bool _isHideZero;
@@ -57,7 +59,7 @@
         Crit3DColor* getColor(double myValue);
         unsigned int getColorIndex(double myValue) const;
 
-        bool setRange(float minimum, float maximum);
+        bool setRange(double minimum, double maximum);
 
         void setFixedRange(bool fixedRange) { _isFixedRange = fixedRange; }
         bool isFixedRange() const { return _isFixedRange; }
@@ -72,8 +74,8 @@
         bool isHideZero() const { return _isHideZero; }
     };
 
-    bool setDefaultScale(Crit3DColorScale& myScale);
-    bool setRandomColors(Crit3DColorScale& myScale);
+    bool setDefaultScale(Crit3DColorScale& myScale, int nrColors = 256);
+    bool setRandomColors(Crit3DColorScale& myScale, int nrColors = 256);
     bool setDTMScale(Crit3DColorScale& myScale);
     bool setTemperatureScale(Crit3DColorScale& myScale);
     bool setSlopeStabilityScale(Crit3DColorScale& myScale);
@@ -84,11 +86,12 @@
     bool setWindIntensityScale(Crit3DColorScale& myScale);
     bool setCenteredScale(Crit3DColorScale& myScale);
     bool setCircolarScale(Crit3DColorScale& myScale);
-    bool roundColorScale(Crit3DColorScale& myScale, int nrIntervals, bool lessRounded);
     bool setGrayScale(Crit3DColorScale& myScale);
     bool setBlackScale(Crit3DColorScale& myScale);
     bool setSurfaceWaterScale(Crit3DColorScale& myScale);
     bool setLAIScale(Crit3DColorScale& myScale);
+
+    bool roundColorScale(Crit3DColorScale& myScale, int nrIntervals, bool lessRounded);
 
     void mixColors(const Crit3DColor &backColor, const Crit3DColor &foreColor, Crit3DColor &outColor, float alpha);
 

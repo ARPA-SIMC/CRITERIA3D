@@ -1,6 +1,6 @@
-#include "cropDbQuery.h"
 #include "commonConstants.h"
 #include "utilities.h"
+#include "cropDbQuery.h"
 
 #include <QtSql>
 
@@ -37,7 +37,7 @@ QString getIdCropFromName(const QSqlDatabase &dbCrop, const QString &cropName, Q
     errorStr.clear();
     QSqlQuery query(dbCrop);
 
-    QString queryString = QString("SELECT id_crop FROM crop WHERE crop_name COLLATE NOCASE = :cropName ");
+    QString queryString = QString("SELECT id_crop FROM crop WHERE crop_name = :cropName COLLATE NOCASE");
     if (! query.prepare(queryString))
     {
         errorStr = query.lastError().text();
@@ -140,7 +140,7 @@ float getIrriRatioFromCropClass(const QSqlDatabase &dbCrop, const QString &cropC
 
     QSqlQuery query(dbCrop);
 
-    QString queryString = QString("SELECT irri_ratio FROM %1 WHERE %2 = :idCropClass")
+    QString queryString = QString("SELECT irri_ratio FROM %1 WHERE %2 = :idCropClass COLLATE NOCASE")
                                     .arg(cropClassTable, cropClassField);
 
     if (! query.prepare(queryString))
@@ -226,7 +226,7 @@ bool getCropListFromType(const QSqlDatabase &dbCrop, const QString &cropType,
     QSqlQuery query(dbCrop);
     query.setForwardOnly(true);
 
-    const QString queryString = "SELECT id_crop FROM crop WHERE type = :cropType";
+    const QString queryString = "SELECT id_crop FROM crop WHERE type = :cropType COLLATE NOCASE";
 
     if (! query.prepare(queryString))
     {

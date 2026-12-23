@@ -24,7 +24,7 @@
 */
 
 
-#include <math.h>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
@@ -73,8 +73,8 @@ namespace {
 
 Crit3DMeteoPoint::Crit3DMeteoPoint()
 {
-    this->topographicDistanceMap = nullptr;
-    this->clear();
+    topographicDistanceMap = nullptr;
+    clear();
 }
 
 void Crit3DMeteoPoint::clear()
@@ -324,7 +324,7 @@ void Crit3DMeteoPoint::emptyVarObsDataH(meteoVariable myVar, const Crit3DDate& m
     if (! isDateLoadedH(myDate)) return;
 
     int nrDayValues = hourlyFraction * 24;
-    int i = obsDataH[0].date.daysTo(myDate);
+    int i = (int)obsDataH[0].date.daysTo(myDate);
     residual = NODATA;
 
     if (i >= 0 && i < (int)obsDataH.size())
@@ -370,8 +370,8 @@ void Crit3DMeteoPoint::emptyVarObsDataH(meteoVariable myVar, const Crit3DDate& d
     if (! isDateIntervalLoadedH(date1, date2)) return;
 
     int nrDayValues = hourlyFraction * 24;
-    int indexIni = obsDataH[0].date.daysTo(date1);
-    int indexFin = obsDataH[0].date.daysTo(date2);
+    int indexIni = (int)obsDataH[0].date.daysTo(date1);
+    int indexFin = (int)obsDataH[0].date.daysTo(date2);
     residual = NODATA;
 
     for (int i = indexIni; i <= indexFin; i++)
@@ -416,8 +416,8 @@ bool Crit3DMeteoPoint::emptyObsDataH(const Crit3DDate& date1, const Crit3DDate& 
     if (! isDateIntervalLoadedH(date1, date2))
         return false;
 
-    const int indexIni = obsDataH[0].date.daysTo(date1);
-    const int indexFin = obsDataH[0].date.daysTo(date2);
+    const int indexIni = (int)obsDataH[0].date.daysTo(date1);
+    const int indexFin = (int)obsDataH[0].date.daysTo(date2);
 
     for (int i = indexIni; i <= indexFin; ++i)
     {
@@ -475,8 +475,8 @@ bool Crit3DMeteoPoint::emptyVarObsDataD(meteoVariable myVar, const Crit3DDate& d
     default:                                    return false;
     }
 
-    const int indexIni = obsDataD[0].date.daysTo(date1);
-    const int indexFin = obsDataD[0].date.daysTo(date2);
+    const int indexIni = (int)obsDataD[0].date.daysTo(date1);
+    const int indexFin = (int)obsDataD[0].date.daysTo(date2);
 
     for (int i = indexIni; i <= indexFin; i++)
         obsDataD[unsigned(i)].*member = NODATA;
@@ -492,8 +492,8 @@ bool Crit3DMeteoPoint::emptyObsDataD(const Crit3DDate& date1, const Crit3DDate& 
     if (! isDateIntervalLoadedD(date1, date2))
         return false;
 
-    const int indexIni = obsDataD[0].date.daysTo(date1);
-    const int indexFin = obsDataD[0].date.daysTo(date2);
+    const int indexIni = (int)obsDataD[0].date.daysTo(date1);
+    const int indexFin = (int)obsDataD[0].date.daysTo(date2);
 
     for (unsigned int i = indexIni; i <= unsigned(indexFin); i++)
     {
@@ -680,7 +680,7 @@ bool Crit3DMeteoPoint::setMeteoPointValueH(const Crit3DDate& myDate, int myHour,
         return false;
 
     // day index
-    int iDay = obsDataH[0].date.daysTo(myDate);
+    int iDay = (int)obsDataH[0].date.daysTo(myDate);
 
     // out of range (accept +1 day exceed)
     if (iDay < 0 || size_t(iDay) > obsDataH.size())
@@ -762,7 +762,7 @@ bool Crit3DMeteoPoint::setMeteoPointValueD(const Crit3DDate& myDate, meteoVariab
     if (obsDataD.empty() || myVar == noMeteoVar)
         return false;
 
-    const int index = obsDataD[0].date.daysTo(myDate);
+    const int index = (int)obsDataD[0].date.daysTo(myDate);
     if ((index < 0) || (index >= int(obsDataD.size())))
         return false;
 
@@ -857,7 +857,7 @@ float Crit3DMeteoPoint::getMeteoPointValueH(const Crit3DDate& myDate, int myHour
         return NODATA;
 
     // day index
-    int iDay = obsDataH[0].date.daysTo(myDate);
+    int iDay = (int)obsDataH[0].date.daysTo(myDate);
 
     // out of range (accept +1 day exceed)
     if (iDay < 0 || size_t(iDay) > obsDataH.size())
@@ -926,9 +926,9 @@ bool Crit3DMeteoPoint::existDailyData(const Crit3DDate& myDate) const
     if (obsDataD.empty())
         return false;
 
-    const int index = obsDataD[0].date.daysTo(myDate);
+    const int index = (int)obsDataD[0].date.daysTo(myDate);
 
-    if (index < 0 || index >= int(obsDataD.size()) )
+    if (index < 0 || index >= (int)obsDataD.size() )
         return false;
 
     return true;
@@ -975,7 +975,7 @@ float Crit3DMeteoPoint::getMeteoPointValueD(const Crit3DDate &myDate, meteoVaria
     if (obsDataD.empty() || myVar == noMeteoVar)
         return NODATA;
 
-    const int index = obsDataD[0].date.daysTo(myDate);
+    const int index = (int)obsDataD[0].date.daysTo(myDate);
     if (index < 0 || size_t(index) >= obsDataD.size())
         return NODATA;
 
@@ -989,7 +989,7 @@ float Crit3DMeteoPoint::getMeteoPointValueD(const Crit3DDate &myDate, meteoVaria
     if (obsDataD.empty() || myVar == noMeteoVar)
         return NODATA;
 
-    const int index = obsDataD[0].date.daysTo(myDate);
+    const int index = (int)obsDataD[0].date.daysTo(myDate);
     if (index < 0 || size_t(index) >= obsDataD.size())
         return NODATA;
 
@@ -1080,7 +1080,7 @@ float Crit3DMeteoPoint::getProxyValue(unsigned pos)
         return NODATA;
 }
 
-std::vector <double> Crit3DMeteoPoint::getProxyValues()
+std::vector<double> Crit3DMeteoPoint::getProxyValues()
 {
     std::vector <double> myValues;
     for (unsigned int i=0; i < proxyValues.size(); i++)

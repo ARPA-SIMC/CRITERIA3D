@@ -13,7 +13,7 @@
     #include "shapeHandler.h"
     #include "crit3dDate.h"
 
-    #define CRITERIA_OUTPUT_VERSION "v2.0.8 (2026.11)"
+    #define CRITERIA_OUTPUT_VERSION "v2.1.0 (2026.12)"
 
     #define ERROR_MISSINGPARAMETERS -900
     #define ERROR_WRONGPARAMETER -901

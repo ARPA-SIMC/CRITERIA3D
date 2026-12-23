@@ -23,25 +23,26 @@
     gantolini@arpae.it
 */
 
+#include <float.h>
+#include <algorithm>
+
 #include "commonConstants.h"
 #include "basicMath.h"
 #include "cropDbTools.h"
 #include "project3D.h"
 #include "project.h"
 #include "soilDbTools.h"
-#include <float.h>
-
-
 #include "soilFluxes3D.h"
 #include "math.h"
 #include "utilities.h"
 #include "root.h"
 #include "gis.h"
 #include "meteo.h"
+#include "soil.h"
 
 #include <QUuid>
 #include <QApplication>
-#include <algorithm>
+
 
 WaterFluxesParameters::WaterFluxesParameters()
 {
@@ -860,7 +861,8 @@ bool Project3D::setLateralBoundary()
     {
         for (int col = 0; col < boundaryMap.header.nrCols; col++)
         {
-            if (gis::isBoundaryRunoff(indexMap[0], DEM, *(radiationMaps->aspectMap), row, col))
+            if (gis::isBoundaryRunoff(indexMap[0], DEM, *(radiationMaps->aspectMap),
+                                      *(radiationMaps->slopeMap), row, col))
             {
                 boundaryMap.value[row][col] = BOUNDARY_RUNOFF;
             }
@@ -1429,11 +1431,13 @@ bool Project3D::loadCropDatabase(const QString &fileName)
     cropList.resize(landUnitList.size());
     for (int i = 0; i < int(landUnitList.size()); i++)
     {
-        if (landUnitList[i].idCrop.isEmpty()) continue;
+        if (landUnitList[i].idCrop.empty())
+            continue;
 
-        if (! loadCropParameters(dbCrop, landUnitList[i].idCrop, cropList[i], errorString))
+        const QString idCrop = QString::fromStdString(landUnitList[i].idCrop);
+        if (! loadCropParameters(dbCrop, idCrop, cropList[i], errorString))
         {
-            QString infoStr = "Error in reading crop data: " + landUnitList[i].idCrop;
+            QString infoStr = "Error in reading crop data: " + idCrop;
             logError(infoStr + "\n" + errorString);
             return false;
         }
@@ -1526,7 +1530,7 @@ bool Project3D::isCrop(int unitIndex)
     if (unitIndex == NODATA)
         return false;
 
-    QString idCrop = landUnitList[unitIndex].idCrop.toUpper();
+    const QString idCrop = QString::fromStdString(landUnitList[unitIndex].idCrop).toUpper();
 
     if (idCrop.isEmpty() || idCrop == "BARE")
         return false;
@@ -2209,7 +2213,7 @@ bool Project3D::computeAvgDegreeOfSaturation(gis::Crit3DRasterGrid &outputRaster
 bool Project3D::computeMinimumFoS(gis::Crit3DRasterGrid &outputRaster)
 {
     outputRaster.initializeGrid(indexMap.at(0).header);
-    const double MINIMUM_DEPTH = 0.15;                          // [m]
+    const double MINIMUM_DEPTH = 0.10;                          // [m]
 
     int firstLayer = 1;
     while(firstLayer < (int)layerDepth.size() && layerDepth[firstLayer] < MINIMUM_DEPTH )
@@ -2698,10 +2702,13 @@ double Project3D::assignTranspiration(int row, int col, Crit3DCrop &currentCrop,
 
 
 /*!
-     * \brief computeFactorOfSafety
-     * \return factor of safety FoS [-]
-     * if fos < 1 the slope is unstable
-     */
+ * \brief computeFactorOfSafety
+ * infinite slope model with suction stress (Lu & Godt) and positive pore pressure,
+ * with tension cutoff on frictional resistance
+ * \param row, col      cell position
+ * \param layerIndex    soil layer (> 0)
+ * \return factor of safety FoS [-] (FoS < 1: unstable), NODATA if input is missing
+ */
 float Project3D::computeFactorOfSafety(int row, int col, unsigned int layerIndex)
 {
     // check layer
@@ -2711,100 +2718,129 @@ float Project3D::computeFactorOfSafety(int row, int col, unsigned int layerIndex
         return NODATA;
     }
 
+    if (layerIndex == 0)
+        return NODATA;
+
     // check node
-    long nodeIndex = indexMap.at(layerIndex).value[row][col];
+    const long nodeIndex = indexMap.at(layerIndex).value[row][col];
     if (nodeIndex == indexMap.at(layerIndex).header.flag)
         return NODATA;
 
-    // check horizon
-    int soilIndex = getSoilIndex(row, col);
-    int horizonIndex = soil::getHorizonIndex(soilList[unsigned(soilIndex)], layerDepth[layerIndex]);
-    if (horizonIndex == NODATA)
-    {
+    // check soil
+    const int _soilIndex = getSoilIndex(row, col);
+    if (_soilIndex == NODATA || _soilIndex < 0 || unsigned(_soilIndex) >= soilList.size())
         return NODATA;
-    }
+    const unsigned soilIndex = unsigned(_soilIndex);
+
+    // check horizon
+    const int horizonIndex = soil::getHorizonIndex(soilList[soilIndex], layerDepth[layerIndex]);
+    if (horizonIndex == NODATA || horizonIndex < 0 || unsigned(horizonIndex) >= soilList[soilIndex].horizon.size())
+        return NODATA;
+
+    // check friction angle and effective cohesion
+    const soil::Crit3DHorizon& targetHorizon = soilList[soilIndex].horizon[unsigned(horizonIndex)];
+    if (isEqual(targetHorizon.frictionAngle, NODATA) || targetHorizon.frictionAngle < 0.
+        || isEqual(targetHorizon.effectiveCohesion, NODATA) || targetHorizon.effectiveCohesion < 0.)
+        return NODATA;
 
     // slope angle [degrees]
-    double slopeDegree = double(radiationMaps->slopeMap->getValueFromRowCol(row, col));
+    const float slopeValue = radiationMaps->slopeMap->getValueFromRowCol(row, col);
+    if (isEqual(slopeValue, radiationMaps->slopeMap->header.flag))
+        return NODATA;
+    double slopeDegree = double(slopeValue);
+
     if (increaseSlope)
     {
-        // increase slope (max: 89 degrees)
-        slopeDegree = std::min(slopeDegree * slopeIncreaseRatio, 89.);
+        slopeDegree *= slopeIncreaseRatio;
     }
-    double slopeAngle = std::max(slopeDegree * DEG_TO_RAD, EPSILON);        // [rad]
+
+    // slope angle [rad] (clamped between EPSILON rad and 88 degrees)
+    const double slopeAngle = std::clamp(slopeDegree * DEG_TO_RAD, EPSILON, 88. * DEG_TO_RAD);
 
     // friction angle [rad]
-    double frictionAngle = soilList[unsigned(soilIndex)].horizon[horizonIndex].frictionAngle * DEG_TO_RAD;      // [rad]
-
-    // friction effect [-]
-    double tanAngle = std::max(EPSILON, tan(slopeAngle));
-    double tanFrictionAngle = tan(frictionAngle);
-    double frictionEffect =  tanFrictionAngle / tanAngle;
-
-    // degree of saturation [-]
-    double saturationDegree = soilFluxes3D::getNodeDegreeOfSaturation(nodeIndex);
-
-    if (saturationDegree == MEMORY_ERROR || saturationDegree == INDEX_ERROR)
-    {
-        return NODATA;
-    }
-
-    // matric potential (with sign) [kPa]
-    double matricPotential = std::min(0.0, soilFluxes3D::getNodeMatricPotential(nodeIndex) * GRAVITY);
-
-    // suction stress [kPa]
-    double suctionStress = matricPotential * saturationDegree;
+    const double frictionAngle = targetHorizon.frictionAngle * DEG_TO_RAD;
 
     // effective cohesion [kPa]
-    double effectiveCohesion = soilList[unsigned(soilIndex)].horizon[horizonIndex].effectiveCohesion;
+    const double effectiveCohesion = targetHorizon.effectiveCohesion;
 
-    // unit weight - integration from zero to layerDepth
-    // [kPa]
+    // friction effect [-]
+    const double tanAngle = std::max(EPSILON, tan(slopeAngle));
+    const double tanFrictionAngle = tan(frictionAngle);
+    const double frictionEffect =  tanFrictionAngle / tanAngle;
+
+    // degree of saturation [-]
+    const double saturationDegree = soilFluxes3D::getNodeDegreeOfSaturation(nodeIndex);
+    if (saturationDegree == MEMORY_ERROR || saturationDegree == INDEX_ERROR)
+        return NODATA;
+
+    // matric potential [m] -> pressure [kPa] (positive if saturated)
+    const double psi = soilFluxes3D::getNodeMatricPotential(nodeIndex);
+    if (psi == MEMORY_ERROR || psi == INDEX_ERROR)
+        return NODATA;
+
+    const double porePressure = psi * GRAVITY;                         // [kPa]
+
+    // suction stress [kPa]: Lu & Godt (σs < 0 in suction, > 0 if saturated)
+    const double suctionStress = (porePressure >= 0) ? porePressure
+                                               : porePressure * saturationDegree;
+
+    // total vertical stress at layer bottom [kPa] (surface water + soil layers)
     double weightSum = 0;
 
     // surface
-    long currentNode = indexMap.at(0).value[row][col];
-    if (currentNode != indexMap.at(0).header.flag)
+    const long surfaceNode = indexMap.at(0).value[row][col];
+    if (surfaceNode != indexMap.at(0).header.flag)
     {
         // [m]
-        double surfaceWater = soilFluxes3D::getNodeWaterContent(currentNode);
+        const double surfaceWater = soilFluxes3D::getNodeWaterContent(surfaceNode);
         if (surfaceWater > 0)
-        {
             weightSum += (surfaceWater * GRAVITY);
-        }
     }
 
     // sub-surface
     for (unsigned int layer = 1; layer <= layerIndex; layer++)
     {
-        long currentNode = indexMap.at(layer).value[row][col];
-        if (currentNode != indexMap.at(layer).header.flag)
-        {
-            int currentHorizon = soil::getHorizonIndex(soilList[unsigned(soilIndex)], layerDepth[layer]);
-            if (currentHorizon == NODATA)
-                continue;
+        const long currentNode = indexMap.at(layer).value[row][col];
+        if (currentNode == indexMap.at(layer).header.flag)
+            return NODATA;
 
-            // [g cm-3] --> [Mg m-3]
-            double bulkDensity = soilList[unsigned(soilIndex)].horizon[currentHorizon].bulkDensity;
-            double waterContent = soilFluxes3D::getNodeWaterContent(currentNode);
-            // [kN m-3]
-            double unitWeight = (bulkDensity + waterContent) * GRAVITY;
-            // [kPa]
-            weightSum += unitWeight * layerThickness[layer];
-        }
+        const int currentHorizon = soil::getHorizonIndex(soilList[soilIndex], layerDepth[layer]);
+        if (currentHorizon == NODATA || currentHorizon < 0
+            || unsigned(currentHorizon) >= soilList[soilIndex].horizon.size())
+            return NODATA;
+
+        // [g cm-3] = [Mg m-3]
+        const double bulkDensity = soilList[soilIndex].horizon[currentHorizon].bulkDensity;
+        if (isEqual(bulkDensity, NODATA) || bulkDensity <= 0.)
+            return NODATA;
+
+        const double waterContent = soilFluxes3D::getNodeWaterContent(currentNode);
+        if (waterContent == MEMORY_ERROR || waterContent == INDEX_ERROR)
+            return NODATA;
+
+        // [kN m-3]
+        const double unitWeight = (bulkDensity + waterContent) * GRAVITY;
+
+        // [kPa]
+        weightSum += unitWeight * layerThickness[layer];
     }
 
+    // check
+    if (weightSum <= 0)
+        return NODATA;
+
     // TODO root cohesion [kPa] leggere da db e assegnare in base alla ratio di root density
-    double rootCohesion = 0.;
+    const double rootCohesion = 0.;
 
     // cohesion effect [-]
-    double cohesionEffect = 2 * (effectiveCohesion + rootCohesion) / (weightSum * sin(2*slopeAngle));
+    const double sin2Beta = sin(2 * slopeAngle);
+    const double cohesionEffect = 2 * (effectiveCohesion + rootCohesion) / (weightSum * sin2Beta);
 
     // suction effect [-]
-    double suctionEffect = (suctionStress * (tanAngle + 1/tanAngle) * tanFrictionAngle) / weightSum;
+    const double suctionEffect = 2 * suctionStress * tanFrictionAngle / (weightSum * sin2Beta);
 
-    // factor of safety [-]
-    return frictionEffect + cohesionEffect - suctionEffect;
+    // factor of safety [-] (with tension cutoff on frictional resistance)
+    return float(cohesionEffect + std::max(0., frictionEffect - suctionEffect));
 }
 
 
@@ -2847,6 +2883,7 @@ double getCriteria3DVar(criteria3DVariable variable, long nodeIndex)
     switch (variable)
     {
     case volumetricWaterContent:
+        // [m] surface water level; [m3 m-3] sub-surface volumetric water content
         crit3dVar = soilFluxes3D::getNodeWaterContent(nodeIndex);
         break;
     case minVolumetricWaterContent:
@@ -2859,29 +2896,29 @@ double getCriteria3DVar(criteria3DVariable variable, long nodeIndex)
         crit3dVar = soilFluxes3D::getNodeAvailableWaterContent(nodeIndex);
         break;
     case waterTotalPotential:
-        crit3dVar = soilFluxes3D::getNodeTotalPotential(nodeIndex);
+        crit3dVar = soilFluxes3D::getNodeTotalPotential(nodeIndex);                 // [m]
         break;
     case waterMatricPotential:
-        crit3dVar = soilFluxes3D::getNodeMatricPotential(nodeIndex);
+        crit3dVar = soilFluxes3D::getNodeMatricPotential(nodeIndex);                // [m]
         break;
     case degreeOfSaturation:
-        crit3dVar = soilFluxes3D::getNodeDegreeOfSaturation(nodeIndex);
+        crit3dVar = soilFluxes3D::getNodeDegreeOfSaturation(nodeIndex);             // [m3 m-3]
         break;
     case waterInflow:
-        crit3dVar = soilFluxes3D::getNodeSumLateralWaterFlowIn(nodeIndex) * 1000;
+        crit3dVar = soilFluxes3D::getNodeSumLateralWaterFlowIn(nodeIndex) * 1000;   // [mm]
         break;
     case waterOutflow:
-        crit3dVar = soilFluxes3D::getNodeSumLateralWaterFlowOut(nodeIndex) * 1000;
+        crit3dVar = soilFluxes3D::getNodeSumLateralWaterFlowOut(nodeIndex) * 1000;  // [mm]
         break;
     case waterDeficit:
     {
         // TODO leggere horizon per field capacity
         double fieldCapacity = 3.0;
-        crit3dVar = soilFluxes3D::getNodeWaterDeficit(nodeIndex, fieldCapacity);
+        crit3dVar = soilFluxes3D::getNodeWaterDeficit(nodeIndex, fieldCapacity);    // [m3 m-3]
         break;
     }
     case surfacePond:
-        crit3dVar = soilFluxes3D::getNodePond(nodeIndex) * 1000;
+        crit3dVar = soilFluxes3D::getNodePond(nodeIndex) * 1000;                    // [mm]
         break;
     default:
         crit3dVar = MISSING_DATA_ERROR;

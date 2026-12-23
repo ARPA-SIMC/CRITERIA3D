@@ -1,18 +1,24 @@
 #ifndef CROP_H
 #define CROP_H
 
-    #ifndef _STRING_
-        #include <string>
-    #endif
-    #ifndef CRIT3DDATE_H
-        #include "crit3dDate.h"
-    #endif
-    #ifndef ROOT_H
-        #include "root.h"
-    #endif
+    #include <string>
+    #include <array>
+    #include <vector>
+    #include "crit3dDate.h"
+    #include "root.h"
+    #include "soil.h"
 
     enum speciesType {HERBACEOUS_ANNUAL, HERBACEOUS_PERENNIAL, HORTICULTURAL, GRASS, TREE, FALLOW, FALLOW_ANNUAL, BARESOIL};
-    #define NR_CROP_SPECIES 8
+
+    inline constexpr std::array<speciesType, 8> ALL_CROP_SPECIES = {
+        HERBACEOUS_ANNUAL, HERBACEOUS_PERENNIAL, HORTICULTURAL, GRASS, TREE, FALLOW, FALLOW_ANNUAL, BARESOIL};
+
+    /*!
+     * degree days computation method
+     * DD_AVERAGE: (tmin + tmax) / 2 with horizontal cut-off (CRITERIA standard)
+     * DD_SINGLE_SINE: single sine method with horizontal cut-off (Baskerville & Emin, 1969)
+     */
+    enum degreeDaysMethodType {DD_AVERAGE, DD_SINGLE_SINE};
 
     /*!
      * \brief The Crit3DCrop class
@@ -48,9 +54,9 @@
         double fRAW;                                /*!< [-] fraction of Readily Available Water */
 
         /*!
-         * irrigation
+         * irrigation parameters
          */
-        int irrigationShift;
+        int irrigationShift;                        /*!< [days] */
         double irrigationVolume;                    /*!< [mm] */
         int degreeDaysStartIrrigation, degreeDaysEndIrrigation;
         int doyStartIrrigation, doyEndIrrigation;
@@ -66,8 +72,9 @@
         double LAIpreviousDay;
         double LAIstartSenescence;
         int daysSinceIrrigation;
+
         std::vector<double> layerTranspiration;
-        std::vector<bool>isLayerStressed;
+        std::vector<bool> isLayerStressed;
 
         Crit3DCrop();
 
@@ -76,14 +83,20 @@
         int getDaysFromSowing(int doy) const;
         bool isInsideTypicalCycle(int doy) const;
 
-        bool isWaterSurplusResistant() const;
-        bool isSowingCrop() const;
+        bool isBareSoil() const
+        { return (type == BARESOIL); }
+
+        bool isWaterSurplusResistant() const
+        { return (idCrop == "RICE"); }
+
+        bool isSowingCrop() const {
+            return (type == HERBACEOUS_ANNUAL
+                   || type == HORTICULTURAL); }
+
         bool isRootStatic() const;
         bool isPerennialCrop() const;
 
-        bool isBareSoil() const { return (type == BARESOIL); }
-
-        double getDailyDegreeIncrease(double tmin, double tmax);
+        double getDailyDegreeIncrease(double tmin, double tmax, degreeDaysMethodType ddMethod) const;
 
         void initialize(double latitude, unsigned int nrLayers, double totalSoilDepth, int currentDoy);
         bool needReset(const Crit3DDate &myDate, double latitude, double waterTableDepth);
@@ -95,26 +108,38 @@
 
         void computeRootLength3D(double currentDD, double totalSoilDepth);
 
-        double computeSimpleLAI(double myDegreeDays, double latitude, int currentDoy);
+        double getSimpleLAI(double degreeDays, double latitude, int currentDoy) const;
+
+        double computeLAI(double degreeDays) const;
 
         bool dailyUpdate(const Crit3DDate &myDate, double latitude, const std::vector<soil::Crit1DLayer> &soilLayers,
-                         double tmin, double tmax, double waterTableDepth, std::string &errorStr);
+                         double tmin, double tmax, double waterTableDepth, std::string &errorStr,
+                         degreeDaysMethodType ddMethod = DD_AVERAGE);
+
         bool restore(const Crit3DDate &myDate, double latitude, const std::vector<soil::Crit1DLayer> &soilLayers,
                      double currentWaterTable, std::string &myError);
 
         double getCoveredSurfaceFraction() const;
+
         double getMaxEvaporation(double ET0) const;
+
         double getMaxTranspiration(double ET0) const;
+
         double getSurfaceWaterPonding() const;
 
         double getCropWaterDeficit(const std::vector<soil::Crit1DLayer> & soilLayers);
 
         double computeTranspiration(const double maxTranspiration, const std::vector<soil::Crit1DLayer>& soilLayers,
                                     double& transpStressOnly, double& transpExcessOnly);
+
+        bool checkParameters(std::string &errorStr) const;
     };
 
 
-    speciesType getCropType(std::string cropType);
+    double getDegreeDaysAverage(double tmin, double tmax, double tBase, double tUpper);
+    double getDegreeDaysSingleSine(double tmin, double tmax, double tBase, double tUpper);
+
+    speciesType getCropType(std::string cropType, bool &isOk);
     std::string getCropTypeString(speciesType cropType);
 
 #endif // CROP_H

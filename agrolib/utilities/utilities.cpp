@@ -432,7 +432,7 @@ std::vector <double> StringListToDouble(QList<QString> myList)
     std::vector <double> myVector;
     myVector.resize(unsigned(myList.size()));
     for (unsigned i=0; i < unsigned(myList.size()); i++)
-        myVector[i] = myList[int(i)].toFloat();
+        myVector[i] = myList[int(i)].toDouble();
 
     return myVector;
 }
@@ -709,17 +709,15 @@ bool parseCSV(const QString &csvFileName, QList<QString> &csvFields, QList<QList
 
 bool writeJson(const QString & ancestor, const std::vector <QString> &fieldNames, const std::vector <QString> dataType, const std::vector <std::vector <QString>> &values, const QString & jsonFilename)
 {
-    QJsonObject content;
     QJsonArray records;
-    QJsonObject recordObject;
-
-    bool isFloat = false;
+    bool isFloat;
 
     for (int i=0; i < int(values.size()); i++)
     {
-        if (values[i].size() != fieldNames.size() || values[i].size() != dataType.size()) return false;
+        if (values[i].size() != fieldNames.size() || values[i].size() != dataType.size())
+            return false;
 
-        recordObject.empty();
+        QJsonObject recordObject;
         for (int j=0; j < int(values[i].size()); j++)
         {
             if (dataType[j] == "float")
@@ -731,6 +729,7 @@ bool writeJson(const QString & ancestor, const std::vector <QString> &fieldNames
         records.push_back(recordObject);
     }
 
+    QJsonObject content;
     content.insert(ancestor, records);
 
     QJsonDocument doc(content);

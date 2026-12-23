@@ -801,6 +801,12 @@ bool readEsriBilHeader(const std::string& fileName, gis::Crit3DRasterHeader& hea
         return false;
     }
 
+    if (! isEqual(bilInfo.xDim, bilInfo.yDim))
+    {
+        errorStr = "Invalid raster (xDim <> yDim).";
+        return false;
+    }
+
     header.nrRows = bilInfo.nRows;
     header.nrCols = bilInfo.nCols;
     header.nrBytes = bilInfo.nBits / 8;
@@ -871,14 +877,18 @@ bool readEsriBilProjection(const std::string& fileName, int &utmZone, std::strin
     }
 
     // Find UTM zone
-    const std::string zoneKey = "ZONE_";
-
+    std::string zoneKey = "ZONE ";
     std::size_t zonePos = upWkt.find(zoneKey);
 
     if (zonePos == std::string::npos)
     {
-        errorStr = "UTM zone not found in projection.";
-        return false;
+        zoneKey = "ZONE_";
+        zonePos = upWkt.find(zoneKey);
+        if (zonePos == std::string::npos)
+        {
+            errorStr = "UTM zone not found in projection.";
+            return false;
+        }
     }
 
     zonePos += zoneKey.length();
@@ -1303,10 +1313,12 @@ bool readEnviHeader(const string& fileName, Crit3DRasterHeader& header,
                 return false;
             }
 
-            double xTopLeft;
-            double yTopLeft;
+            double refX, refY;
+            double xTopLeft, yTopLeft;
 
-            if (! parseDouble(info[3], xTopLeft) ||
+            if (! parseDouble(info[1], refX) ||
+                ! parseDouble(info[2], refY) ||
+                ! parseDouble(info[3], xTopLeft) ||
                 ! parseDouble(info[4], yTopLeft))
             {
                 errorStr = "Invalid ENVI map coordinates.";
@@ -1316,10 +1328,10 @@ bool readEnviHeader(const string& fileName, Crit3DRasterHeader& header,
             header.cellSize = cellSizeX;
             header.invCellSize = 1.0 / cellSizeX;
 
-            header.llCorner.x = xTopLeft;
+            header.llCorner.x = xTopLeft - (refX - 1.) * cellSizeX;
 
             // llCorner.y needs nrRows, which may be defined after map info
-            yTopLeftMap = yTopLeft;
+            yTopLeftMap = yTopLeft + (refY - 1.) * cellSizeY;
 
             hasMapInfo = true;
         }

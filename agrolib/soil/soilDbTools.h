@@ -1,12 +1,10 @@
 #ifndef SOILDBTOOLS_H
 #define SOILDBTOOLS_H
 
-    #ifndef SOIL_H
-        #include "soil.h"
-    #endif
+    #include "soil.h"
 
     #include <QString>
-    class QSqlDatabase;
+    #include <QSqlDatabase>
 
     bool loadSoilData(const QSqlDatabase &dbSoil, const QString &soilCode, soil::Crit3DSoil &mySoil, QString &errorStr);
 

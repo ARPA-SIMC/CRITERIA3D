@@ -6,7 +6,7 @@
     #endif
 
     #include <vector>
-    #include <math.h>
+    #include <cmath>
     #include <string>
 
     #ifndef POWER4
@@ -23,10 +23,10 @@
     #endif
 
     inline bool isEqual(float value1, float value2)
-        { return (fabs(static_cast<double>(value1) - static_cast<double>(value2)) < EPSILON); }
+        { return (std::fabs(static_cast<double>(value1) - static_cast<double>(value2)) < EPSILON); }
 
     inline bool isEqual(double value1, double value2)
-        { return (fabs(value1 - value2) < EPSILON); }
+        { return (std::fabs(value1 - value2) < EPSILON); }
 
     bool sameSignNoZero(float a, float b);
     bool sameSign(float a, float b);

@@ -31,7 +31,7 @@ win32:{
 
 INCLUDEPATH +=  ../../agrolib/soilFluxes3D \
                 ../../agrolib/mathFunctions ../../agrolib/crit3dDate ../../agrolib/soil ../../agrolib/crop \
-                ../../agrolib/gis ../../agrolib/meteo ../../agrolib/utilities  \
+                ../../agrolib/gis ../../agrolib/meteo ../../agrolib/utilities ../../agrolib/cropDb \
                 ../../agrolib/solarRadiation ../../agrolib/interpolation  ../../agrolib/proxyWidget \
                 ../../agrolib/dbMeteoPoints ../../agrolib/dbMeteoGrid ../../agrolib/commonChartElements \
                 ../../agrolib/outputPoints ../../agrolib/waterTable ../../agrolib/project

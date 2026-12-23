@@ -186,14 +186,14 @@
             bool initializeGrid(const Crit3DLatLonHeader& latLonHeader);
             bool initializeGrid(const Crit3DRasterGrid& initGrid, float initValue);
 
-            void setConstantValue(float myValue);
+            void setConstantValue(float constantValue);
 
             Crit3DUtmPoint utmPoint(int myRow, int myCol) const;
             void getXY(int myRow, int myCol, double &x, double &y) const;
             void getRowCol(double x, double y, int& row, int& col) const;
 
-            Crit3DPoint getCenter();
-            Crit3DGeoPoint getCenterLatLon(const Crit3DGisSettings &gisSettings);
+            Crit3DPoint getCenter() const;
+            Crit3DGeoPoint getCenterLatLon(const Crit3DGisSettings &gisSettings) const;
 
             bool copyGrid(const Crit3DRasterGrid& initGrid);
 
@@ -260,15 +260,13 @@
         float getValueFromUTMPoint(const Crit3DRasterGrid& rasterGrid, const Crit3DUtmPoint &utmPoint);
 
         bool isMinimum(const Crit3DRasterGrid& rasterGrid, bool isStrictMinumum, int row, int col);
+        bool isMaximum(const Crit3DRasterGrid& myGrid, bool isStrictMaximum, int row, int col);
         bool isMinimumOrNearMinimum(const Crit3DRasterGrid& rasterGrid, int row, int col);
 
         bool isBoundary(const Crit3DRasterGrid& rasterGrid, int row, int col);
         bool isBoundaryRunoff(const Crit3DIndexGrid& rasterRef, const Crit3DRasterGrid& dtm,
-                              const Crit3DRasterGrid &aspectMap, int row, int col);
+                              const Crit3DRasterGrid &aspectMap, const Crit3DRasterGrid &slopeMap, int row, int col);
 
-        bool isStrictMaximum(const Crit3DRasterGrid& rasterGrid, int row, int col);
-
-        bool getNorthernEmisphere();
         void getLatLonFromUtm(const Crit3DGisSettings& gisSettings, double utmX,double utmY, double *myLat, double *myLon);
         void getLatLonFromUtm(const Crit3DGisSettings& gisSettings, const Crit3DUtmPoint& utmPoint, Crit3DGeoPoint& geoPoint);
 
@@ -322,7 +320,11 @@
         float topographicDistance(double x1, double y1, float z1, double x2, double y2, float z2, double distance,
                                    const gis::Crit3DRasterGrid& dem);
 
-        bool computeTopographicDistanceMap(const Crit3DPoint &myPoint, const gis::Crit3DRasterGrid& dem, Crit3DRasterGrid* myMap);
+        bool computeTopographicDistanceMap(const Crit3DPoint &myPoint, const gis::Crit3DRasterGrid& dem,
+                                           Crit3DRasterGrid* myMap);
+
+        bool computeTopographicDistanceMap_new(const Crit3DPoint& myPoint, const gis::Crit3DRasterGrid& dem,
+                                               Crit3DRasterGrid* myMap);
 
         double closestDistanceFromGrid(const Crit3DPoint& myPoint, const gis::Crit3DRasterGrid& dem);
 
@@ -351,6 +353,8 @@
         bool readRasterFloatData(const std::string &fileName, Crit3DRasterGrid *rasterGrid, std::string &errorStr);
 
         std::vector<int> extractUniqueValues(const Crit3DRasterGrid& raster);
+
+        long countValidCells(const gis::Crit3DRasterGrid& grid);
     }
 
 

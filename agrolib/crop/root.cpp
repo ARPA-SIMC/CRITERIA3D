@@ -28,7 +28,7 @@
 */
 
 
-#include <math.h>
+#include <cmath>
 #include <algorithm>
 
 #include "commonConstants.h"
@@ -149,40 +149,45 @@ namespace root
         if (currentDD > myRoot.degreeDaysRootGrowth)
             return maxRootLength;
 
-        double currentRootLength = NODATA;
-        if (myRoot.growth == LINEAR)
+        if (maxRootLength <= 0)
+            return 0.;
+
+        // the logistic curve is defined only if degreeDaysRootGrowth > emergenceDD
+        // EXPONENTIAL is not implemented: linear growth is used
+        const bool isLogistic = (myRoot.growth == LOGISTIC && myRoot.degreeDaysRootGrowth > emergenceDD);
+
+        double currentRootLength;
+        if (! isLogistic)
         {
             currentRootLength = maxRootLength * (currentDD / myRoot.degreeDaysRootGrowth);
         }
-        else if (myRoot.growth == LOGISTIC)
+        else
         {
-            double logMax, logMin,deformationFactor;
-            double iniLog = log(9.);
-            double filLog = log(1 / 0.99 - 1);
-            double k = -(iniLog - filLog) / (emergenceDD - myRoot.degreeDaysRootGrowth);
-            double b = -(filLog + k * myRoot.degreeDaysRootGrowth);
+            const double iniLog = log(9.);
+            const double filLog = log(1 / 0.99 - 1);
+            const double k = -(iniLog - filLog) / (emergenceDD - myRoot.degreeDaysRootGrowth);
+            const double b = -(filLog + k * myRoot.degreeDaysRootGrowth);
 
-            logMax = (myRoot.actualRootDepthMax) / (1 + exp(-b - k * myRoot.degreeDaysRootGrowth));
-            logMin = myRoot.actualRootDepthMax / (1 + exp(-b));
-            deformationFactor = (logMax - logMin) / maxRootLength ;
+            const double logMax = (myRoot.actualRootDepthMax) / (1 + exp(-b - k * myRoot.degreeDaysRootGrowth));
+            const double logMin = myRoot.actualRootDepthMax / (1 + exp(-b));
+            const double deformationFactor = (logMax - logMin) / maxRootLength ;
             currentRootLength = 1.0 / deformationFactor * (myRoot.actualRootDepthMax / (1.0 + exp(-b - k * currentDD)) - logMin);
         }
 
-        return currentRootLength;
+        return std::clamp(currentRootLength, 0.0, maxRootLength);
     }
 
 
     int highestCommonFactor(int* vector, int vectorDim)
     {
         // highest common factor (hcf) amongst n integer numbers
-        int num1, num2;
         int hcf = vector[0];
-        for (int j=0; j<vectorDim-1; j++)
+        for (int j=0; j < vectorDim-1; j++)
         {
-            num1 = hcf;
-            num2 = vector[j+1];
+            int num1 = hcf;
+            int num2 = vector[j+1];
 
-            for(int i=1; i<=num1 || i<=num2; ++i)
+            for(int i=1; i <= num1 || i <= num2; ++i)
             {
                 if(num1%i==0 && num2%i==0)   /* Checking whether i is a factor of both number */
                     hcf=i;
@@ -197,7 +202,7 @@ namespace root
         if (isEqual(number, 0.0))
             return 0;
 
-        int order = (int)floor(log10(fabs(number)));
+        const int order = (int)floor(log10(fabs(number)));
         return order;
     }
 
@@ -205,28 +210,39 @@ namespace root
     int getNrAtoms(const std::vector<soil::Crit1DLayer> &soilLayers, double &minThickness, std::vector<int> &atoms)
     {
         const unsigned int nrLayers = unsigned(soilLayers.size());
+        minThickness = NODATA;
 
         if (nrLayers < 2 || atoms.size() < soilLayers.size())
             return 0;
 
+        // thinnest layer (layer 0 is the surface)
         minThickness = soilLayers[1].thickness;
+        for (unsigned int i = 2; i < nrLayers; i++)
+        {
+            if (soilLayers[i].thickness > 0)
+                minThickness = std::min(minThickness, soilLayers[i].thickness);
+        }
+
+        if (minThickness <= 0)
+            return 0;
 
         const double tmp = minThickness * 1.001;
         int multiplicationFactor = 1;
         if (tmp < 1)
             multiplicationFactor = int(pow(10.0, -orderOfMagnitude(tmp)));
 
-        if (minThickness < 1)
-        {
-            minThickness = 1./multiplicationFactor;
-        }
+        minThickness = 1.0 / multiplicationFactor;
 
+        // atoms are computed from the cumulative depth (not from each thickness)
+        // so the rounding error does not accumulate along the profile
         int counter = 0;
+        double bottomDepth = 0;
         for(unsigned int i=0; i < nrLayers; i++)
         {
-           const int value = int(round(multiplicationFactor * soilLayers[i].thickness));
-           atoms[i] = value;
-           counter += value;
+            bottomDepth += soilLayers[i].thickness;
+            const int value = int(round(multiplicationFactor * bottomDepth)) - counter;
+            atoms[i] = value;
+            counter += value;
         }
 
         return counter;
@@ -258,15 +274,14 @@ namespace root
         std::vector<double> lunette(nrLayersWithRoot);
         std::vector<double> lunetteDensity(nrLayersWithRoot * 2);
 
-        double sinAlfa, cosAlfa, alfa;
-        double halfPI = PI / 2.0;
+        const double halfPI = PI / 2.0;
 
         for (unsigned int i = 0; i < nrLayersWithRoot; ++i)
         {
-            sinAlfa = 1.0 - double(i+1.0) / double(nrLayersWithRoot);
-            double v = std::max(0.0, 1.0 - sinAlfa * sinAlfa);
-            cosAlfa = std::max(std::sqrt(v), 0.0001);
-            alfa = atan2(sinAlfa, cosAlfa);
+            const double sinAlfa = 1.0 - double(i + 1.0) / double(nrLayersWithRoot);
+            const double v = std::max(0.0, 1.0 - sinAlfa * sinAlfa);
+            const double cosAlfa = std::max(std::sqrt(v), 0.0001);
+            const double alfa = atan2(sinAlfa, cosAlfa);
             lunette[i] = (halfPI - alfa - sinAlfa * cosAlfa) / PI;
         }
 
@@ -280,10 +295,10 @@ namespace root
         }
 
         // cardioid deformation
-        double liMin = -std::log(0.2) / nrLayersWithRoot;
-        double liMax = -std::log(0.05) / nrLayersWithRoot;
+        const double liMin = -std::log(0.2) / nrLayersWithRoot;
+        const double liMax = -std::log(0.05) / nrLayersWithRoot;
 
-        double k = liMin + (liMax - liMin) * (shapeFactor-1);
+        const double k = liMin + (liMax - liMin) * (shapeFactor-1);
 
         double rootDensitySum = 0.;
         for (unsigned int i = 0; i < 2 * nrLayersWithRoot; ++i)
@@ -372,6 +387,8 @@ namespace root
 
         // Initialize
         myCrop->roots.rootDensity.assign(nrLayers, 0.0);
+        myCrop->roots.firstRootLayer = int(NODATA);
+        myCrop->roots.lastRootLayer = int(NODATA);
 
         if ((! myCrop->isLiving) || (myCrop->roots.currentRootLength <= 0 ))
             return true;
@@ -383,6 +400,8 @@ namespace root
             std::vector<int> atoms;
             atoms.resize(nrLayers);
             const int nrAtoms = root::getNrAtoms(soilLayers, minimumThickness, atoms);
+            if (nrAtoms <= 0)
+                return false;
 
             const int numberOfTopUnrootedLayers = int(round(myCrop->roots.rootDepthMin / minimumThickness));
             int numberOfRootedLayers = int(round(std::min(myCrop->roots.currentRootLength, soilDepth) / minimumThickness));
@@ -396,6 +415,10 @@ namespace root
             {
                 numberOfRootedLayers = nrAtoms - numberOfTopUnrootedLayers;
             }
+
+            // rootDepthMin is deeper than the soil profile: no roots
+            if (numberOfRootedLayers <= 0)
+                return true;
 
             // initialize thin layers density
             std::vector<double> densityThinLayers(nrAtoms, 0.0);
@@ -426,37 +449,39 @@ namespace root
         }
         else if (myCrop->roots.rootShape == GAMMA_DISTRIBUTION)
         {
-            double integralComplementary, kappa, theta, mode;
+            // does not depend on rootLength: it is computed only once
+            static constexpr double kappa = 2.5;
+            static const double thetaRatio = []()
+            {
+                double mean = 0.5, theta, integralComplementary;
+                int iterations = 0;
+                do
+                {
+                    theta = 0.4 * mean;
+                    integralComplementary = incompleteGamma(kappa, 3.0 / theta) - incompleteGamma(kappa, 1.0 / theta);
+                    mean *= 0.99;
+                    iterations++;
+                }
+                while (integralComplementary > 0.01 && iterations < 1000);
+                return theta;
+            }();
 
-            double mean = myCrop->roots.currentRootLength * 0.5;
-            int iterations=0;
-            do{
-                // TODO check (always kappa = mean / 0.4*mean = 2.5)
-                mode = 0.6 * mean;
-                theta = mean - mode;
-                kappa = mean / theta;
-                integralComplementary = incompleteGamma(kappa, 3 * myCrop->roots.currentRootLength/theta)
-                                        - incompleteGamma(kappa, myCrop->roots.currentRootLength/theta);
-                mean *= 0.99;
-                iterations++;
-            }
-            while(integralComplementary > 0.01 && iterations < 1000);
+            const double rootLength = myCrop->roots.currentRootLength;
+            const double theta = thetaRatio * rootLength;
 
             for (unsigned int i = 1 ; i < nrLayers; ++i)
             {
-                const double b = std::max(0.0, soilLayers[i].depth
-                                                   + soilLayers[i].thickness * 0.5
-                                                   - myCrop->roots.rootDepthMin);       // right extreme
+                const double top = std::max(0.0, soilLayers[i].depth - soilLayers[i].thickness * 0.5
+                                                     - myCrop->roots.rootDepthMin);
 
-                if (b > 0 && b < myCrop->roots.currentRootLength)
+                // the layer containing the root tip is included (up to the tip)
+                const double bottom = std::min(rootLength, soilLayers[i].depth + soilLayers[i].thickness * 0.5
+                                                               - myCrop->roots.rootDepthMin);
+                if (bottom > top)
                 {
-                    const double a = std::max(0.0, soilLayers[i].depth
-                                                  - soilLayers[i].thickness * 0.5
-                                                  - myCrop->roots.rootDepthMin);        // left extreme
-
                     // incompleteGamma is already normalized by gamma(kappa)
-                    myCrop->roots.rootDensity[i] = incompleteGamma(kappa, b/theta)
-                                                   - incompleteGamma(kappa, a/theta);
+                    myCrop->roots.rootDensity[i] = incompleteGamma(kappa, bottom / theta)
+                                                   - incompleteGamma(kappa, top / theta);
                 }
                 else
                 {
@@ -478,8 +503,6 @@ namespace root
         for (unsigned int i = 0 ; i < nrLayers ; ++i)
             myCrop->roots.rootDensity[i] /= rootDensitySum;
 
-        myCrop->roots.firstRootLayer = int(NODATA);
-        myCrop->roots.lastRootLayer = int(NODATA);
         for (unsigned int l = 0; l < nrLayers; ++l)
         {
             if (myCrop->roots.rootDensity[l] > EPSILON)
@@ -515,14 +538,17 @@ namespace root
 
         // initialize root density
         myCrop.roots.rootDensity.assign(nrLayers, 0.0);
+        myCrop.roots.firstRootLayer = int(NODATA);
+        myCrop.roots.lastRootLayer = int(NODATA);
 
         if (myCrop.roots.currentRootLength <= 0 )
             return true;
 
-        // TODO Gamma distribution
-        if (myCrop.roots.rootShape == GAMMA_DISTRIBUTION)
+        // TODO Gamma distribution (local copy: the crop parameter is not modified)
+        rootDistributionType rootShape = myCrop.roots.rootShape;
+        if (rootShape == GAMMA_DISTRIBUTION)
         {
-            myCrop.roots.rootShape = CARDIOID_DISTRIBUTION;
+            rootShape = CARDIOID_DISTRIBUTION;
         }
 
         const int nrAtoms = int(currentSoil.totalDepth * 100) + 1;
@@ -546,39 +572,42 @@ namespace root
             numberOfRootedLayers = nrAtoms - numberOfTopUnrootedLayers;
         }
 
-        if (myCrop.roots.rootShape == CARDIOID_DISTRIBUTION)
+        // rootDepthMin is deeper than the soil profile: no roots
+        if (numberOfRootedLayers <= 0)
+            return true;
+
+        if (rootShape == CARDIOID_DISTRIBUTION)
         {
             if (! cardioidDistribution(myCrop.roots.shapeDeformation, numberOfRootedLayers,
                                       numberOfTopUnrootedLayers, nrAtoms, densityThinLayers))
                 return false;
         }
-        else if (myCrop.roots.rootShape == CYLINDRICAL_DISTRIBUTION)
+        else if (rootShape == CYLINDRICAL_DISTRIBUTION)
         {
             if (! cylindricalDistribution(myCrop.roots.shapeDeformation, numberOfRootedLayers,
                                          numberOfTopUnrootedLayers, nrAtoms, densityThinLayers))
                 return false;
         }
 
-        double maxLayerDepth = layerDepth[nrLayers-1] + layerThickness[nrLayers-1] * 0.5;
-        int atom = 0;
-        double currentDepth = 0.0;                              // [m]
+        // each atom (1 cm) is assigned to the layer containing its centre
+        // layers are sorted by depth: a single pass on atoms and layers (linear)
         double rootDensitySum = 0.0;                            // [-]
-        while (currentDepth <= maxLayerDepth && atom < nrAtoms)
+        unsigned int iLayer = 0;
+        for (int atom = 0; atom < nrAtoms; ++atom)
         {
-            for (unsigned int l = 0; l < nrLayers; l++)
-            {
-                double upperDepth = layerDepth[l] - layerThickness[l] * 0.5;
-                double lowerDepth = layerDepth[l] + layerThickness[l] * 0.5;
-                if (currentDepth >= upperDepth && currentDepth <= lowerDepth)
-                {
-                    myCrop.roots.rootDensity[l] += densityThinLayers[atom];
-                    rootDensitySum += densityThinLayers[atom];
-                    break;
-                }
-            }
+            const double atomCentre = (atom + 0.5) * oneCm;     // [m]
 
-            atom++;
-            currentDepth = double(atom) * oneCm;                // [m]
+            while (iLayer < nrLayers && atomCentre > layerDepth[iLayer] + layerThickness[iLayer] * 0.5)
+                ++iLayer;
+
+            if (iLayer == nrLayers)
+                break;                                          // below the last layer
+
+            if (atomCentre >= layerDepth[iLayer] - layerThickness[iLayer] * 0.5)
+            {
+                myCrop.roots.rootDensity[iLayer] += densityThinLayers[atom];
+                rootDensitySum += densityThinLayers[atom];
+            }
         }
 
         if (rootDensitySum <= EPSILON)
@@ -608,9 +637,6 @@ namespace root
         }
 
         // first and last root layers
-        myCrop.roots.firstRootLayer = int(NODATA);
-        myCrop.roots.lastRootLayer = int(NODATA);
-
         for (unsigned int l = 0; l < nrLayers; ++l)
         {
             if (myCrop.roots.rootDensity[l] > EPSILON)

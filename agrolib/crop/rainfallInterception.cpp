@@ -1,4 +1,4 @@
-#include <math.h>
+#include <cmath>
 #include <algorithm>
 
 #include "rainfallInterception.h"
@@ -44,20 +44,32 @@ namespace canopy {
     {
         return (rainfall*cover);
     }
+
+    /*!
+     * \brief evaporationFromCanopy
+     * \param waterFreeEvaporation  [mm] potential evaporation of the wet canopy (per unit of ground area)
+     * \param storage               [mm] canopy storage capacity
+     * \param grossStorage          [mm] water on the canopy
+     * \return evaporation [mm], never greater than the water on the canopy
+     */
     double evaporationFromCanopy(double waterFreeEvaporation, double storage, double grossStorage)
     {
-        if (grossStorage < 0.01*storage)
-            return grossStorage;
+        if (grossStorage <= 0 || waterFreeEvaporation <= 0)
+            return 0;
 
-        if (grossStorage >= storage)
+        if (grossStorage < 0.01 * storage)
+            return std::min(grossStorage, waterFreeEvaporation);
+
+        double evaporation = waterFreeEvaporation;
+        if (storage > 0 && grossStorage < storage)
         {
-            return waterFreeEvaporation;
+            // partially wet canopy
+            evaporation *= grossStorage / storage;
         }
-        else
-        {
-            return waterFreeEvaporation * grossStorage/storage;
-        }
+
+        return std::min(evaporation, grossStorage);
     }
+
 
     double drainageFromTree(double grossStorage, double storage)
     {
@@ -104,7 +116,8 @@ namespace canopy {
         *freeRainfall = freeRainThroughfall(rainfall,actualCover);
         interception = rainfallInterceptedByCanopy(rainfall,actualCover);
         grossStorage = *storedWater + interception;
-        grossStorage -= evaporationFromCanopy(waterFreeEvaporation,actualStorage,grossStorage);
+        // evaporation from the wet canopy per unit of ground area (Van Dijk & Bruijnzeel, 2001)
+        grossStorage -= evaporationFromCanopy(waterFreeEvaporation * actualCover, actualStorage, grossStorage);
         *drainage = drainageFromTree(grossStorage,actualStorage);
         *stemFlow = (*drainage)*stemFlowRate(maxStemFlowRate);
         *soilWater = *freeRainfall + (*drainage);
@@ -141,9 +154,11 @@ namespace canopy {
         actualCover = plantCover(lai,extinctionCoefficient,laiMin);
         actualStorage = waterStorageCapacity(lai,leafStorage,stemStorage);
         freeRainfall = freeRainThroughfall(rainfall,actualCover);
+
         interception = rainfallInterceptedByCanopy(rainfall,actualCover);
         grossStorage = *storedWater + interception;
-        grossStorage -= evaporationFromCanopy(waterFreeEvaporation,actualStorage,grossStorage);
+        // evaporation from the wet canopy per unit of ground area (Van Dijk & Bruijnzeel, 2001)
+        grossStorage -= evaporationFromCanopy(waterFreeEvaporation * actualCover, actualStorage, grossStorage);
         drainage = drainageFromTree(grossStorage,actualStorage);
 
         // TODO check: not used

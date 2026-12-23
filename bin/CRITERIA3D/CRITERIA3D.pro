@@ -11,7 +11,7 @@ greaterThan(QT_MAJOR_VERSION, 5): QT += core5compat openglwidgets
 
 TEMPLATE = app
 TARGET = CRITERIA3D
-VERSION = 1.4.3
+VERSION = 1.4.6
 QMAKE_TARGET_COPYRIGHT = "\\251 2026 ARPAE ER - Climate Observatory"
 
 CONFIG += debug_and_release
@@ -23,7 +23,7 @@ include($$absolute_path(../../agrolib/parallel.pri))
 INCLUDEPATH +=  ./shared  \
                 ../../agrolib/soilFluxes3D  ../../agrolib/soilFluxes3D/lineal  \
                 ../../agrolib/crit3dDate ../../agrolib/mathFunctions \
-                ../../agrolib/crop ../../agrolib/soil ../../agrolib/meteo ../../agrolib/gis \
+                ../../agrolib/crop ../../agrolib/cropDb ../../agrolib/soil ../../agrolib/meteo ../../agrolib/gis \
                 ../../agrolib/interpolation ../../agrolib/solarRadiation \
                 ../../agrolib/outputPoints ../../agrolib/soilWidget ../../agrolib/utilities  \
                 ../../agrolib/dbMeteoPoints ../../agrolib/outputPoints ../../agrolib/dbMeteoGrid \
@@ -50,6 +50,7 @@ CONFIG(debug, debug|release) {
     LIBS += -L../../agrolib/dbMeteoPoints/debug -ldbMeteoPoints
     LIBS += -L../../agrolib/outputPoints/debug -loutputPoints
     LIBS += -L../../agrolib/soilWidget/debug -lsoilWidget
+    LIBS += -L../../agrolib/cropDb/debug -lcropDb
     LIBS += -L../../agrolib/crop/debug -lcrop
     LIBS += -L../../agrolib/soil/debug -lsoil
     LIBS += -L../../agrolib/utilities/debug -lutilities
@@ -78,6 +79,7 @@ CONFIG(debug, debug|release) {
     LIBS += -L../../agrolib/dbMeteoPoints/release -ldbMeteoPoints
     LIBS += -L../../agrolib/outputPoints/release -loutputPoints
     LIBS += -L../../agrolib/soilWidget/release -lsoilWidget
+    LIBS += -L../../agrolib/cropDb/release -lcropDb
     LIBS += -L../../agrolib/crop/release -lcrop
     LIBS += -L../../agrolib/soil/release -lsoil
     LIBS += -L../../agrolib/utilities/release -lutilities

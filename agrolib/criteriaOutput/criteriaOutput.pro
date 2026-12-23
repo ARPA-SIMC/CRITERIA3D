@@ -46,18 +46,16 @@ DEFINES += _CRT_SECURE_NO_WARNINGS
 # parallel computing settings
 include($$absolute_path(../parallel.pri))
 
-INCLUDEPATH +=  ../crit3dDate ../mathFunctions ../gis ../utilities \
+INCLUDEPATH +=  ../crit3dDate ../mathFunctions ../gis ../utilities ../cropDb  \
                 ../shapeHandler ../netcdfHandler ../shapeUtilities
 
 SOURCES += \
-    ../crop/cropDbQuery.cpp \
     criteriaAggregationVariable.cpp \
     criteriaOutputElaboration.cpp \
     criteriaOutputProject.cpp \
     criteriaOutputVariable.cpp
 
 HEADERS += \
-    ../crop/cropDbQuery.h \
     criteriaAggregationVariable.h \
     criteriaOutputElaboration.h \
     criteriaOutputProject.h \

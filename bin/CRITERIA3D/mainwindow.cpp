@@ -503,7 +503,8 @@ bool MainWindow::contextMenuRequested(QPoint localPos)
             // extract basin
             gis::Crit3DRasterGrid basinRaster;
             std::string errorStr;
-            if (! gis::extractBasin(myProject.DEM, basinRaster, x, y, errorStr))
+            int snapRadius = 2;
+            if (! gis::extractBasin(myProject.DEM, basinRaster, x, y, snapRadius, errorStr))
             {
                 myProject.logWarning("Wrong closure point: " + QString::fromStdString(errorStr));
                 return false;
@@ -4374,5 +4375,4 @@ void MainWindow::on_flag_point_selection_triggered(bool isChecked)
         _isAreaSelection = false;
     }
 }
-
 
