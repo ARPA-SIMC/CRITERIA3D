@@ -400,7 +400,7 @@
         gis::Crit3DRasterGrid* understoreyBiomassRoot;
         gis::Crit3DRasterGrid* outputC;
         gis::Crit3DRasterGrid* carbonStock;
-        gis::Crit3DRasterGrid* internalCarbonStorage;
+        gis::Crit3DRasterGrid* internalCarbonStorage; // [kgC m-2]
 
         Crit3DHydrallMaps();
         ~Crit3DHydrallMaps();
@@ -445,7 +445,6 @@
         std::vector<int> conversionTableVector;
 
         double annualGrossStandGrowth;
-        double internalCarbonStorage ; // [kgC m-2]
 
         //gasflux results
         std::vector<double> treeTranspirationRate;          //molH2O m^-2 s^-1

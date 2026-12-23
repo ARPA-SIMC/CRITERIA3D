@@ -1679,12 +1679,12 @@ bool Crit3DHydrall::simplifiedGrowthStand()
     if (isFirstYearSimulation)
     {
         annualGrossStandGrowth = statePlant.treeNetPrimaryProduction / CARBONFACTOR; //conversion? to kg DM m-2
-        internalCarbonStorage = statePlant.treeNetPrimaryProduction;
+        statePlant.internalCarbonStorage = statePlant.treeNetPrimaryProduction;
     }
     else
     {
-        annualGrossStandGrowth = (internalCarbonStorage + statePlant.treeNetPrimaryProduction) / 2 / CARBONFACTOR;
-        internalCarbonStorage = (internalCarbonStorage + statePlant.treeNetPrimaryProduction) / 2;
+        annualGrossStandGrowth = (statePlant.internalCarbonStorage + statePlant.treeNetPrimaryProduction) / 2 / CARBONFACTOR;
+        statePlant.internalCarbonStorage = (statePlant.internalCarbonStorage + statePlant.treeNetPrimaryProduction) / 2;
     }
 
     //computing root/shoot ratio based on values found in [Vitullo et al. 2007] and modified to account for water scarcity
