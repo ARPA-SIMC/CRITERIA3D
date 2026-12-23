@@ -869,11 +869,11 @@ bool Crit3DProject::setRothCVariables(int row, int col, const QDate &myDate)
 
     if (processes.computeHydrall && !isEqual(hydrallOutputC, NODATA) && hydrallOutputC > EPSILON)
     {
+        // read from hydrall (eventually from crop too?). output used is from previous year and divided by 12 months
         rothCModel.setInputC(hydrallOutputC / 12.0); //TODO: ipotetica distribuzione diversa da questa
     }
     else if (!isEqual(inputCTable, NODATA))
     {
-        // read from hydrall (eventually from crop too?). output used is from previous year and divided by 12 months
         rothCModel.setInputC(inputCTable / 12.0);
     }
     else
@@ -2625,6 +2625,12 @@ bool Crit3DProject::saveHydrallState(const QString &currentStatePath)
         return false;
     }
 
+    if (!gis::writeEsriGrid((hydrallPath+"/internalCarbonStorage").toStdString(), hydrallMaps.internalCarbonStorage, errorStr))
+    {
+        logError("Error saving internal carbon storage map: " + QString::fromStdString(errorStr));
+        return false;
+    }
+
     //other maps tbd
 
     return true;
@@ -3006,6 +3012,15 @@ bool Crit3DProject::loadModelState(const QString& statePath)
             return false;
         }
         gis::resampleGrid(tmpRaster, hydrallMaps.outputC, DEM.header, aggrAverage, 0.1f);
+
+        fileName = hydrallPath.toStdString() + "/internalCarbonStorage";
+        if (! gis::readEsriGridFlt(fileName, &tmpRaster, errorStr))
+        {
+            errorString = "Wrong hydrall internal carbon storage map:\n" + QString::fromStdString(errorStr);
+            hydrallMaps.isInitialized = false;
+            return false;
+        }
+        gis::resampleGrid(tmpRaster, hydrallMaps.internalCarbonStorage, DEM.header, aggrAverage, 0.1f);
 
         initializeHydrallConversionVector();
 

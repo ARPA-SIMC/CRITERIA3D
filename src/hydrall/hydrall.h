@@ -209,7 +209,6 @@
         double fineRootLongevity;
         double foliageDensity;
         double woodDensity;
-        double specificLeafArea;
         double psiLeaf;
         double psiSoilCritical;
         double transpirationCritical;
@@ -514,7 +513,6 @@
 
         //void getPlantAndSoilVariables(Crit3DHydrallMaps &map, int row, int col);
         void updateCriticalPsi();
-        double cavitationConditions();
         double getFirewoodLostSurfacePercentage(double percentageSurfaceLostByFirewoodAtReferenceYear, int simulationYear);
 
     private:

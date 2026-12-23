@@ -93,7 +93,6 @@ Crit3DHydrallPlant::Crit3DHydrallPlant()
     fineRootLongevity = 1; //[yr]
     foliageDensity = 0.1; //[kgDM m-3]
     woodDensity = RHOS;
-    specificLeafArea = NODATA; //[m2 kg-1]
     psiLeaf = NODATA;
     psiSoilCritical = NODATA; //could be removed
     psiLeafMinimum = NODATA; //[MPa]
@@ -394,9 +393,6 @@ bool Crit3DHydrall::computeHydrallPoint()
     plant.setLAICanopy(plant.getLAICanopy() - plant.getLAICanopyMin());
     plant.setLAICanopy(std::max(0., plant.getLAICanopy()));
     understorey.leafAreaIndex = 1;
-    //plant.setLAICanopy(5); //DEBUG
-    //plant.setLAICanopyMax(6); //DEBUG
-    plant.specificLeafArea = plant.getLAICanopyMax() / statePlant.treeBiomassFoliage;
 
     Crit3DHydrall::photosynthesisAndTranspiration();
 
@@ -1466,6 +1462,8 @@ void Crit3DHydrall::cumulatedResults()
 
 }
 
+
+/*
 void Crit3DHydrall::updateCriticalPsi()
 {
     double averageSoilWaterPotential = statistics::weighedMean(soil.nodeThickness,soil.waterPotential) * 0.009804139432; // Converted to MPa
@@ -1501,9 +1499,9 @@ double Crit3DHydrall::cavitationConditions()
     double sapwoodSpecificConductivity = KSMAX * (1-std::exp(-0.69315*plant.height/H50)); //adjust for height effects
     sapwoodSpecificConductivity *= 0.5151 + std::max(0., 0.0242*weatherVariable.meanDailyTemp);
 
-    /*double a = 1./(statePlant.treeBiomassRoot*soilRootsSpecificConductivity);
-    double b = (plant.height*plant.height*plant.woodDensity)/(statePlant.treeBiomassSapwood*sapwoodSpecificConductivity);
-    double c = statePlant.treeBiomassFoliage*plant.specificLeafArea;*/
+    //double a = 1./(statePlant.treeBiomassRoot*soilRootsSpecificConductivity);
+    //double b = (plant.height*plant.height*plant.woodDensity)/(statePlant.treeBiomassSapwood*sapwoodSpecificConductivity);
+    //double c = statePlant.treeBiomassFoliage*plant.specificLeafArea;
     //resulting leaf specific resistance (MPa s m2 m-3)
     plant.hydraulicResistancePerFoliageArea = (1./(statePlant.treeBiomassRoot*soilRootsSpecificConductivity)
                                                + (plant.height*plant.height*plant.woodDensity)/(statePlant.treeBiomassSapwood*sapwoodSpecificConductivity))
@@ -1512,6 +1510,7 @@ double Crit3DHydrall::cavitationConditions()
     //return coefficient only when called in rootfind
     return std::sqrt(soilRootsSpecificConductivity/sapwoodSpecificConductivity*plant.sapwoodLongevity/plant.fineRootLongevity*plant.woodDensity);
 }
+*/
 
 double Crit3DHydrall::computeEvaporation()
 {
@@ -1586,11 +1585,6 @@ double Crit3DHydrall::plantRespiration()
     //calcolo temperatureMoistureFactor che deve passare per media del moisture ?
     double temperatureFactor = Crit3DHydrall::temperatureFunction(weatherVariable.myInstantTemp + ZEROCELSIUS);
 
-    /*std::ofstream myFile;
-    myFile.open("outputRespiration.csv", std::ios_base::app);
-    //myFile << deltaTime.grossAssimilation/HOUR_SECONDS*1e6 <<","<<deltaTime.respiration/HOUR_SECONDS*1e6<<","<<deltaTime.netAssimilation/HOUR_SECONDS*1e6<<","<< plant.getLAICanopy()<< "," << maxIterationNumber <<"\n";
-    myFile << temperatureFactor << ",";*/
-
     std::vector<double> moistureFactorVector(soil.layersNr-1);
     std::vector<double> nodeThicknessRealSoil(soil.layersNr-1);
     for (int i = 1; i < soil.layersNr; i++)
@@ -1600,8 +1594,7 @@ double Crit3DHydrall::plantRespiration()
     }
     double moistureFactor = statistics::weighedMean(soil.nodeThickness, moistureFactorVector);
 
-    //myFile << moistureFactor << ",";
-    //moistureFactor = 1;
+
     // Adjust for temperature effects
     leafRespiration *= BOUNDFUNCTION(0,1,temperatureFactor*moistureFactor) ;
     sapwoodRespiration *= BOUNDFUNCTION(0,1,temperatureFactor*moistureFactor);
@@ -1612,9 +1605,6 @@ double Crit3DHydrall::plantRespiration()
 
     soil.temperature = Crit3DHydrall::soilTemperatureModel();
     moistureFactor = statistics::weighedMeanMultifactor(linearValues, weights, moistureFactorVector);
-    /*myFile << moistureFactor << "\n";
-    moistureFactor = 1;*/
-    //rootRespiration *= std::max(0,std::min(1,Crit3DHydrall::temperatureMoistureFunction(soil.temperature + ZEROCELSIUS))) ;
     rootRespiration *= BOUNDFUNCTION(0,1,temperatureFactor*moistureFactor);
     // canopy respiration (sapwood+fine roots)
     totalRespiration =(leafRespiration + sapwoodRespiration + rootRespiration);
@@ -1665,7 +1655,7 @@ double Crit3DHydrall::moistureCorrectionFactor(int index)
 
 double Crit3DHydrall::temperatureFunction(double temperature)
 {
-    // taken from Hydrall Model, Magnani UNIBO
+    // taken from Hydrall Model, Magnani UNIBO; modified by ARPAE
     double temperatureMoistureFactor = 1;
     // TODO
     int MODEL = 2;
@@ -1675,49 +1665,6 @@ double Crit3DHydrall::temperatureFunction(double temperature)
     else if (MODEL == 2)
         temperatureMoistureFactor= exp(308.56 * (1.0/(parameterWangLeuning.optimalTemperatureForPhotosynthesis + 46.02) - 1.0/(temperature+46.02)));  //temperature dependence of respiration, based on Lloyd & Taylor (1994)
 
-
-    /*int   MODEL;
-    double temperatureMoistureFactor,correctionSoilMoisture; //K_VW
-    //K_VW= 1.5;
-    temperatureMoistureFactor = 1. ;
-    MODEL = 2;
-    //T = climate.instantT;
-    //1. AP_H model
-    if (MODEL == 1) {
-
-        if(psiSoilAverage >= psiFieldCapacityAverage)
-        {
-            correctionSoilMoisture = 1.0; //effects of soil water potential
-        }
-        else if (psiSoilAverage <= wiltingPoint)
-        {
-            correctionSoilMoisture = 0.0;
-        }
-        else
-        {
-            correctionSoilMoisture = log(wiltingPoint/psiSoilAverage) / log(wiltingPoint/psiFieldCapacityAverage);
-        }
-        temperatureMoistureFactor = pow(2.0,((temperature - parameterWangLeuningFix.optimalTemperatureForPhotosynthesis)/10.0)); // temperature dependence of respiration, based on Q10 approach
-        temperatureMoistureFactor *= correctionSoilMoisture;
-    }
-    // 2. AP_LT model
-    else if (MODEL == 2){
-        //effects of soil water potential
-        if (psiSoilAverage >= psiFieldCapacityAverage)
-        {
-            correctionSoilMoisture = 1.0;
-        }
-        else if (psiSoilAverage <= wiltingPoint)
-        {
-            correctionSoilMoisture = 0.0;
-        }
-        else
-        {
-            correctionSoilMoisture = log(wiltingPoint/psiSoilAverage) / log(wiltingPoint/psiFieldCapacityAverage);
-        }
-        temperatureMoistureFactor= exp(308.56 * (1.0/(parameterWangLeuningFix.optimalTemperatureForPhotosynthesis + 46.02) - 1.0/(temperature+46.02)));  //temperature dependence of respiration, based on Lloyd & Taylor (1994)
-        temperatureMoistureFactor *= correctionSoilMoisture;
-    }*/
     return temperatureMoistureFactor;
 }
 
@@ -1747,7 +1694,7 @@ bool Crit3DHydrall::simplifiedGrowthStand()
     allocationCoefficient.toFineRoots = rootShootRatio / (1 + rootShootRatio);
     allocationCoefficient.toFoliage = ( 1 - allocationCoefficient.toFineRoots ) * 0.05;
     allocationCoefficient.toSapwood = 1 - allocationCoefficient.toFineRoots - allocationCoefficient.toFoliage;
-//TODO: perché questi hanno già valori?
+    //TODO: perché questi hanno già valori?
     statePlant.treeBiomassFoliage = MAXVALUE(statePlant.treeBiomassFoliage + annualGrossStandGrowth * allocationCoefficient.toFoliage, EPSILON);
     statePlant.treeBiomassRoot = MAXVALUE(statePlant.treeBiomassRoot + annualGrossStandGrowth * allocationCoefficient.toFineRoots, EPSILON);
     statePlant.treeBiomassSapwood = MAXVALUE(statePlant.treeBiomassSapwood + annualGrossStandGrowth * allocationCoefficient.toSapwood, EPSILON);
@@ -1832,6 +1779,12 @@ bool Crit3DHydrall::simplifiedGrowthStand()
     return true;
 }
 
+void Crit3DHydrall::resetStandVariables()
+{
+    statePlant.treeNetPrimaryProduction = 0;
+}
+
+/*
 bool Crit3DHydrall::growthStand()
 {
     const double understoreyAllocationCoefficientToRoot = 0.5;
@@ -1898,11 +1851,6 @@ bool Crit3DHydrall::growthStand()
     return true;
 }
 
-
-void Crit3DHydrall::resetStandVariables()
-{
-    statePlant.treeNetPrimaryProduction = 0;
-}
 
 void Crit3DHydrall::optimal()
 {
@@ -2020,7 +1968,7 @@ void Crit3DHydrall::rootfind(double &allf, double &allr, double &alls, bool &sol
         //allf = 0; // TODO verify its value
     }
 
-}
+}*/
 
 double Crit3DHydrall::getFirewoodLostSurfacePercentage(double percentageSurfaceLostByFirewoodAtReferenceYear, int simulationYear)
 {
