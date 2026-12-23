@@ -551,13 +551,13 @@ bool MainWindow::contextMenuRequested(QPoint localPos)
                     Crit3DLandUnit landUnit = myProject.landUnitList[index];
 
                     QString infoStr = "LAND UNIT: " + QString::number(landUnit.id) + "\n\n";
-                    infoStr += "name: " + landUnit.name + "\n";
+                    infoStr += "name: " + QString::fromStdString(landUnit.name) + "\n";
 
                     if (landUnit.description != "" && landUnit.description != landUnit.name)
-                        infoStr += "description: " + landUnit.description + "\n";
+                        infoStr += "description: " + QString::fromStdString(landUnit.description) + "\n";
 
-                    infoStr += "land use: " + landUnit.idLandUse + "\n";
-                    infoStr += "crop: " + landUnit.idCrop + "\n";
+                    infoStr += "land use: " + QString::fromStdString(landUnit.idLandUse) + "\n";
+                    infoStr += "crop: " + QString::fromStdString(landUnit.idCrop) + "\n";
 
                     infoStr += "roughness: " + QString::number(landUnit.roughness) + " [s m-1/3]\n";
                     infoStr += "pond: " + QString::number(landUnit.pond) + " [m]";
